@@ -71,7 +71,7 @@ impl State {
     }
 }
 
-/// Release hook of a lease: the daemon calls it when the head needs what the lease holds.
+/// Release hook of a lease: the daemon calls it when a front item of the queue needs what the lease holds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Hook {
     pub url: String,
