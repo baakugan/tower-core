@@ -2,11 +2,14 @@
 //! clock, the store, the GPU poller and the hook caller around it.
 //!
 //! - **Ledger:** an item in state `granted` or `running` holds the needs of its current step.
-//! - **Order:** queued items by (priority desc, pos asc). The first is the head; nothing overtakes it.
+//! - **Order:** queued items by (priority desc, pos asc), per resource. An item is admitted when it fits and
+//!   needs no lane or device that an earlier waiting item needs; every waiting item reserves all its
+//!   current step needs, so nothing overtakes it on a shared resource. When every item shares one lane this
+//!   is strict head-of-line order. The first queued item is still the head (display order).
 //! - **Fit:** per device `min(total − claimed, real_free − margin)` (real part only when a reading exists);
 //!   lanes are exclusive.
 //! - **Leases** queue like jobs, then hold until released or expired; a lease with a hook is asked to let go
-//!   when the head is short on something it holds.
+//!   when a front item (first in line for all its resources) is short on something it holds.
 
 use crate::types::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,7 +95,7 @@ pub struct HookCall {
     pub hook: Hook,
 }
 
-/// Why the head cannot be admitted.
+/// Why a queued item cannot be admitted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Blockers {
     /// devices short in the ledger (claims) — a lease hook can help
@@ -109,6 +112,24 @@ pub struct Sched {
     next_id: u64,
     real: BTreeMap<String, Real>,
     dirty: BTreeSet<u64>,
+}
+
+/// Lanes and devices needed by earlier waiting items during one walk of the queue.
+#[derive(Default)]
+struct Reserved {
+    lanes: BTreeSet<String>,
+    devices: BTreeSet<String>,
+}
+
+impl Reserved {
+    fn touches(&self, n: &Needs) -> bool {
+        n.lanes.iter().any(|l| self.lanes.contains(l)) || n.devices.keys().any(|d| self.devices.contains(d))
+    }
+
+    fn add(&mut self, n: &Needs) {
+        self.lanes.extend(n.lanes.iter().cloned());
+        self.devices.extend(n.devices.keys().cloned());
+    }
 }
 
 const S: u64 = 1000;
@@ -314,7 +335,7 @@ impl Sched {
         held
     }
 
-    /// One scheduling round: expire, admit in strict order, request release hooks for the head.
+    /// One scheduling round: expire, admit in per-resource order, request release hooks for the front items.
     pub fn tick(&mut self, now: u64) -> Vec<HookCall> {
         self.expire(now);
         self.admit(now);
@@ -343,14 +364,19 @@ impl Sched {
         }
     }
 
+    /// Walk the queue in order: grant each item that fits and needs nothing an earlier waiting item needs;
+    /// every item that stays reserves its needs for the rest of the walk.
     fn admit(&mut self, now: u64) {
-        while let Some(head) = self.head() {
-            let need = self.items[&head].current().cloned().unwrap_or_default();
-            if self.blockers(&need).is_some() {
-                break;
+        let mut reserved = Reserved::default();
+        for id in self.queue_order() {
+            if let Some(n) = self.items[&id].current()
+                && (reserved.touches(n) || self.blockers(n).is_some())
+            {
+                reserved.add(n);
+                continue;
             }
             let t = self.res.timing.grant_ttl_s;
-            let it = self.items.get_mut(&head).unwrap();
+            let it = self.items.get_mut(&id).unwrap();
             it.granted_ms = Some(now);
             it.started_ms.get_or_insert(now);
             it.updated_ms = now;
@@ -364,20 +390,32 @@ impl Sched {
                     it.expires_ms = now + it.ttl_s * S;
                 }
             }
-            self.dirty.insert(head);
+            self.dirty.insert(id);
         }
     }
 
+    /// Release hooks for the front items: queued items that wait on nothing an earlier waiting item needs
+    /// (the same walk as `admit`, which ran just before, so every such item is blocked). Each lease is asked
+    /// at most once per round, however many front items it blocks.
     fn hooks(&mut self, now: u64) -> Vec<HookCall> {
-        let Some(head) = self.head() else { return vec![] };
-        let need = self.items[&head].current().cloned().unwrap_or_default();
-        let Some(b) = self.blockers(&need) else { return vec![] };
-        if b.devices.is_empty() && b.lanes.is_empty() {
-            return vec![];
+        let mut reserved = Reserved::default();
+        let mut front: Vec<Blockers> = Vec::new();
+        for id in self.queue_order() {
+            let Some(need) = self.items[&id].current() else { continue };
+            if reserved.touches(need) {
+                reserved.add(need);
+                continue;
+            }
+            let Some(b) = self.blockers(need) else { continue };
+            reserved.add(need);
+            // A release only helps when it can admit the item: one that also waits for what a hook-less holder
+            // (a running job) holds would gain nothing but cost the lease holder its warm state (ADR 0038 §7).
+            if (b.devices.is_empty() && b.lanes.is_empty()) || !self.fits_without_hooked(need) {
+                continue;
+            }
+            front.push(b);
         }
-        // A release only helps when it can admit the head: a head that also waits for what a hook-less holder
-        // (a running job) holds would gain nothing but cost the lease holder its warm state (ADR 0038 §7).
-        if !self.fits_without_hooked(&need) {
+        if front.is_empty() {
             return vec![];
         }
         let retry = self.res.timing.hook_retry_s * S;
@@ -388,7 +426,7 @@ impl Sched {
             }
             let Some(hook) = it.hook.clone() else { continue };
             let Some(n) = it.steps.first() else { continue };
-            let holds = b.devices.iter().any(|d| n.devices.get(d).copied().unwrap_or(0) > 0) || b.lanes.iter().any(|l| n.lanes.contains(l));
+            let holds = front.iter().any(|b| b.devices.iter().any(|d| n.devices.get(d).copied().unwrap_or(0) > 0) || b.lanes.iter().any(|l| n.lanes.contains(l)));
             if !holds {
                 continue;
             }
@@ -644,7 +682,7 @@ mod tests {
                 Device { name: "gpu1".into(), kind: DevKind::Gpu { index: 1 }, label: None, total: 24000, margin: 500 },
                 Device { name: "ram".into(), kind: DevKind::Ram, label: None, total: 64000, margin: 4000 },
             ],
-            lanes: vec!["lane-a".into(), "lane-b".into()],
+            lanes: vec!["lane-a".into(), "lane-b".into(), "llm".into(), "llm.fast".into(), "gpu".into()],
             timing: Timing::default(),
         }
     }
@@ -887,5 +925,95 @@ mod tests {
         assert_eq!(s.step_done(b, true, None, T0).unwrap_err().code, "wrong_state");
         s.cancel(b, T0).unwrap();
         assert_eq!(s.queue_order(), vec![c]);
+    }
+
+    /// a running job holding `needs`, granted and picked up
+    fn holder(s: &mut Sched, name: &str, needs: &str, now: u64) -> u64 {
+        let id = job(s, name, &[needs]);
+        s.tick(now);
+        s.take(id, now).unwrap();
+        assert_eq!(state(s, id), State::Running);
+        id
+    }
+
+    #[test]
+    fn disjoint_lanes_pass_a_blocked_head() {
+        let mut s = Sched::new(res());
+        holder(&mut s, "hold-fast", "lane=llm.fast", T0);
+        let wait = job(&mut s, "wait-fast", &["lane=llm.fast"]);
+        let pass = job(&mut s, "pass-heavy", &["lane=llm"]);
+        assert_eq!(s.head(), Some(wait));
+        assert!(s.tick(T0 + 1).is_empty());
+        assert_eq!((state(&s, wait), state(&s, pass)), (State::Queued, State::Granted));
+    }
+
+    #[test]
+    fn shared_lane_keeps_strict_order() {
+        let mut s = Sched::new(res());
+        let hold = holder(&mut s, "hold", "lane=llm", T0);
+        let a = job(&mut s, "a", &["lane=llm"]);
+        let b = job(&mut s, "b", &["lane=llm,lane=gpu"]);
+        // c shares nothing with a, but gpu with b, which waits behind a: c waits behind b
+        let c = job(&mut s, "c", &["lane=gpu"]);
+        s.tick(T0 + 1);
+        assert_eq!((state(&s, a), state(&s, b), state(&s, c)), (State::Queued, State::Queued, State::Queued));
+        s.step_done(hold, true, None, T0 + 2).unwrap();
+        s.tick(T0 + 3);
+        assert_eq!((state(&s, a), state(&s, b), state(&s, c)), (State::Granted, State::Queued, State::Queued));
+        s.take(a, T0 + 3).unwrap();
+        s.step_done(a, true, None, T0 + 4).unwrap();
+        s.tick(T0 + 5);
+        assert_eq!((state(&s, b), state(&s, c)), (State::Granted, State::Queued));
+    }
+
+    #[test]
+    fn multi_lane_waiter_reserves_its_lanes() {
+        let mut s = Sched::new(res());
+        let hold = holder(&mut s, "session", "lane=llm", T0);
+        let night = job(&mut s, "night", &["lane=llm,lane=llm.fast"]);
+        let fast = job(&mut s, "fast", &["lane=llm.fast"]);
+        s.tick(T0 + 1);
+        assert_eq!((state(&s, night), state(&s, fast)), (State::Queued, State::Queued), "llm.fast is free, but the night run needs it");
+        s.step_done(hold, true, None, T0 + 2).unwrap();
+        s.tick(T0 + 3);
+        assert_eq!((state(&s, night), state(&s, fast)), (State::Granted, State::Queued));
+        s.take(night, T0 + 3).unwrap();
+        s.step_done(night, true, None, T0 + 4).unwrap();
+        s.tick(T0 + 5);
+        assert_eq!(state(&s, fast), State::Granted);
+    }
+
+    #[test]
+    fn device_claims_reserve_like_lanes() {
+        let mut s = Sched::new(res());
+        let big = holder(&mut s, "big", "gpu1=20000", T0);
+        let wait = job(&mut s, "wait", &["gpu1=20000"]);
+        let small = job(&mut s, "small", &["gpu1=2000"]);
+        let other = job(&mut s, "other", &["gpu0=1000"]);
+        s.tick(T0 + 1);
+        assert_eq!(s.blockers(&needs("gpu1=2000")), None, "small would fit on its own");
+        assert_eq!((state(&s, wait), state(&s, small), state(&s, other)), (State::Queued, State::Queued, State::Granted));
+        s.step_done(big, true, None, T0 + 2).unwrap();
+        s.tick(T0 + 3);
+        assert_eq!((state(&s, wait), state(&s, small)), (State::Granted, State::Granted), "both fit once nobody waits ahead");
+    }
+
+    #[test]
+    fn hook_fires_for_the_first_waiter_of_a_lane() {
+        let mut s = Sched::new(res());
+        let hook = Hook { url: "http://x/unload".into(), method: "POST".into(), body: None, drop_on_ok: true };
+        holder(&mut s, "hold-fast", "lane=llm.fast", T0);
+        let l = s.acquire(NewLease { holder: "image-server".into(), needs: needs("lane=gpu,gpu0=10000"), hook: Some(hook.clone()), ..Default::default() }, T0).unwrap().id;
+        s.tick(T0);
+        assert_eq!(state(&s, l), State::Running);
+        let head = job(&mut s, "wait-fast", &["lane=llm.fast"]);
+        let lab = job(&mut s, "image-lab", &["lane=gpu,lane=llm"]);
+        // a second front item blocked by the same lease (gpu0 only): the lease is still asked once
+        let vram = job(&mut s, "vram", &["gpu0=10000"]);
+        assert_eq!(s.tick(T0 + 1), vec![HookCall { lease: l, hook }], "the head waits on a job; the lab run is first for gpu + llm");
+        assert!(s.tick(T0 + 2).is_empty(), "fired once");
+        s.hook_result(l, Ok(()), T0 + 3);
+        s.tick(T0 + 4);
+        assert_eq!((state(&s, head), state(&s, lab), state(&s, vram)), (State::Queued, State::Granted, State::Granted));
     }
 }
