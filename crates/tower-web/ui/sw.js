@@ -6,9 +6,12 @@
    - zw-data: GET /api/* and the POSTs the page flags as reads (`x-zw-read: 1`, key = path + SHA-256 of the body),
      network-first and written through (2xx JSON, images and a module's own UI files — HTML / CSS / JavaScript
      fetched under /api/, e.g. a playground's assets — stamped `x-zw-at`). Unreachable server (network
-     error, 502/503/504 — `tailscale serve` answers 502 when the backend is down) → the cached copy with
-     `x-zw-offline: <at>`; nothing cached → 503 {offline: true}. `x-zw-swr: 1` (the page's boot reads) → the cached
-     copy at once with `x-zw-stale: <at>`; the page revalidates it itself.
+     error, 502/503/504 — `tailscale serve` answers 502 when the backend is down — or no answer within WAIT_MS while
+     /health stays silent too: a powered-off host never fails a fetch fast, TCP waits out the OS timeout) → the cached
+     copy with `x-zw-offline: <at>`; nothing cached → 503 {offline: true}. Once offline, cached reads answer at once
+     while their network try runs on behind them; the first one that gets through ends offline and writes through.
+     `x-zw-swr: 1` (the page's boot reads) → the cached copy at once with `x-zw-stale: <at>`; the page revalidates it
+     itself.
    - zw-img: /f/* cache-first (content-hash names, immutable), capped at IMG_MAX entries.
    Untouched: SSE (Accept: text/event-stream), login/logout, /login, /health, /d/* documents, every write. */
 const BUILD = '{{BUILD}}';
@@ -16,6 +19,9 @@ const SHELL = ['{{SHELL}}'];
 const SHELL_CACHE = `zw-shell-${BUILD}`, DATA = 'zw-data', IMG = 'zw-img', IMG_MAX = 3000;
 const BYPASS = new Set(['/api/login', '/api/logout', '/login', '/health', '/sw.js']);
 const OFFLINE_STATUS = new Set([502, 503, 504]);
+const WAIT_MS = 2500;   // a read still open after this asks /health whether the server is there at all
+let down = false;       // the last read found no server: cached reads answer at once, their network try runs behind
+let probing = null;     // the one /health probe in flight, shared by every read that ran late
 let dropped = false;   // the page found no /sw.js on the server (a rollback): stop intercepting and writing caches
 self.addEventListener('message', e => { if (e.data === 'drop') dropped = true; });
 
@@ -59,22 +65,38 @@ async function shell(key, req) {
   return (await caches.match(key, { cacheName: SHELL_CACHE })) || fetch(req);
 }
 
-/** One read: network-first + write-through, or stale-first when the page asks (`x-zw-swr`). */
+/** One read: network-first + write-through, or stale-first when the page asks (`x-zw-swr`); cache-first while down. */
 async function data(e, req, key) {
   const ck = `/__zw?k=${encodeURIComponent(key)}`;
-  if (req.headers.get('x-zw-swr') === '1') {
-    const hit = await caches.match(ck, { cacheName: DATA });
-    if (hit) return copy(hit, 'x-zw-stale', hit.headers.get('x-zw-at') || '');
-  }
-  let r = null;
-  try { r = await fetch(req); } catch { /* unreachable: fall back below */ }
-  if (r && !OFFLINE_STATUS.has(r.status)) {
-    if (keep(r, true)) e.waitUntil(store(DATA, ck, r.clone()));
-    return r;
-  }
   const hit = await caches.match(ck, { cacheName: DATA });
+  if (hit && req.headers.get('x-zw-swr') === '1') return copy(hit, 'x-zw-stale', hit.headers.get('x-zw-at') || '');
+  let stored = null;
+  const net = fetch(req).then(r => {
+    if (OFFLINE_STATUS.has(r.status)) return null;
+    down = false;
+    if (keep(r, true)) stored = store(DATA, ck, r.clone());
+    return r;
+  }, () => null);   // unreachable: fall back below
+  e.waitUntil(net.then(() => stored));   // a late answer still lands in the cache after the cached copy went out
+  const r = hit && down ? null : await answer(net, !down);
+  if (r) return r;
+  down = true;
   if (hit) return copy(hit, 'x-zw-offline', hit.headers.get('x-zw-at') || '');
   return new Response(JSON.stringify({ error: 'offline', offline: true }), { status: 503, headers: { 'content-type': 'application/json' } });
+}
+
+/** The network answer, or null for no server. A read open after WAIT_MS is a slow server only if /health answers
+    (`probe`; already down → no probe, the server is taken as still gone). */
+async function answer(net, probe) {
+  const LATE = {}, r = await Promise.race([net, new Promise(ok => setTimeout(ok, WAIT_MS, LATE))]);
+  if (r !== LATE) return r;
+  return probe && await reachable() ? net : null;
+}
+function reachable() {
+  return probing ||= Promise.race([
+    fetch('/health', { cache: 'no-store' }).then(r => r.ok, () => false),
+    new Promise(ok => setTimeout(ok, WAIT_MS, false)),
+  ]).finally(() => { probing = null; });
 }
 
 let imgPuts = 0;
