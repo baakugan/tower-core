@@ -1535,8 +1535,9 @@ async function newView() {
   if (!r) return;
   M = await api('/api/meta'); selectEntity(S.entity, r.id);
 }
-/** Double-click or right-click on a view tab (or a row of the „weitere“ list): rename, or delete (0.10.45).
- *  „Löschen“ only when deletable (own private view, or not the last shared one) — deleteView confirms + undo. */
+/** Double-click or right-click on a view tab (or a row of the „weitere“ list): rename, duplicate, or delete
+ *  (0.10.45). „Löschen“ only when deletable (own private view, or not the last shared one) — deleteView
+ *  confirms + undo; „Duplizieren“ asks a name (default „… (Kopie)“) and opens the copy. */
 function editView(v) {
   const prev = document.activeElement;
   const inp = h('input', { class: 'inp', value: v.name, style: 'width:100%' });
@@ -1553,6 +1554,7 @@ function editView(v) {
       h('div', { class: 'ask-msg' }, t('view.edit')), inp,
       h('div', { class: 'ask-btns', style: 'margin-top:14px' },
         canDel ? h('button', { class: 'btn danger', style: 'margin-right:auto', title: t('view.delete_title'), onclick: () => { done(); deleteView(v); } }, t('delete')) : null,
+        h('button', { class: 'btn', style: canDel ? '' : 'margin-right:auto', title: t('view.dup_title'), onclick: () => { done(); dupView(v); } }, t('view.duplicate')),
         h('button', { class: 'btn', onclick: done }, t('cancel')),
         h('button', { class: 'btn primary', onclick: save }, t('save')))));
   const k = e => {
