@@ -117,8 +117,26 @@ pub fn migrate(c: &Connection) -> Result<()> {
         migrate_module(c, m.id(), m.migrations())?;
     }
     migrate_module(c, TOWER, MIGRATIONS)?;
+    ensure_edit_count(c)?;
     for m in mods {
         m.seed(c).with_context(|| format!("seed of module {}", m.id()))?;
+    }
+    Ok(())
+}
+
+/// Kernel record-keeping: every entity table carries `edit_count` — how many times the row's fields
+/// were edited (incremented in `write::update_cells`). The matching read-only field is injected by
+/// `module::init_registry`. Added once per table; idempotent via pragma_table_info.
+fn ensure_edit_count(c: &Connection) -> Result<()> {
+    for e in module::registered_or_empty().iter().flat_map(|m| m.entities()) {
+        let has: bool = c.query_row(
+            &format!("SELECT COUNT(*) > 0 FROM pragma_table_info('{}') WHERE name = 'edit_count'", e.table),
+            [],
+            |r| r.get(0),
+        )?;
+        if !has {
+            c.execute(&format!("ALTER TABLE {} ADD COLUMN edit_count INTEGER NOT NULL DEFAULT 0", e.table), [])?;
+        }
     }
     Ok(())
 }
