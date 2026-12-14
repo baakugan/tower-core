@@ -1911,6 +1911,14 @@ function groupOptionKeys(g, V = S) {
   if (f.kind === 'checkbox') return g.dir === 'desc' ? [1, 0] : [0, 1];
   return [];
 }
+/** Sort view items in place by a saved group order (`V.cfg[orderKey]`, e.g. `group_order`): listed keys
+ *  (as gkey strings) keep their saved place, unlisted ones follow in their given relative order (stable
+ *  sort). One rule for the group tree, the board swimlanes and the settings lists — like `board_order`. */
+function sortByOrder(items, gkOf, V, orderKey) {
+  const ord = (V.cfg[orderKey] || []).map(gkey); if (!ord.length) return items;
+  const at = gk => { const i = ord.indexOf(gk); return i < 0 ? ord.length : i; };
+  return items.sort((a, b) => at(gkOf(a)) - at(gkOf(b)));
+}
 /** Groups (and sub-groups) of the loaded rows, with hidden groups removed and, when
  *  `show_empty_groups` is set, empty option groups added. Sub-groups exist only with `sub_group`. */
 function groupTree(V = S) {
@@ -1919,7 +1927,7 @@ function groupTree(V = S) {
     const rows = V.data.rows.slice(i, i + g.count); const base = i; i += g.count;
     const gk = gkey(g.key); const t = { g, gk, rows };
     if (V.cfg.sub_group) {
-      let j = base; t.subs = (g.subs || []).map(s => { const rs = V.data.rows.slice(j, j + s.count); j += s.count; return { g: s, gk: gk + '/' + gkey(s.key), rows: rs, k: gkey(s.key) }; }).filter(s => !hidS.has(s.k));
+      let j = base; t.subs = sortByOrder((g.subs || []).map(s => { const rs = V.data.rows.slice(j, j + s.count); j += s.count; return { g: s, gk: gk + '/' + gkey(s.key), rows: rs, k: gkey(s.key) }; }).filter(s => !hidS.has(s.k)), s => s.k, V, 'sub_group_order');
     }
     return t;
   });
@@ -1931,6 +1939,7 @@ function groupTree(V = S) {
       out = [...out, ...opts.map(k => ({ g: { key: k, count: 0, aggs: {} }, gk: gkey(k), rows: [], subs: V.cfg.sub_group ? [] : undefined }))].sort((a, b) => pos(a.gk) - pos(b.gk));
     }
   }
+  sortByOrder(out, t => t.gk, V, 'group_order');
   return out.filter(t => !hid.has(t.gk));
 }
 function groupsOf(V = S) {
@@ -2007,6 +2016,7 @@ function renderBoard(host, V = S) {
     for (const r of V.data.rows) { const k = gkey(r.s); let l = lanes[lanes.length - 1]; if (!l || l.k !== k) lanes.push(l = { k, key: r.s ?? null, rows: [] }); l.rows.push(r); }
     for (let i = lanes.length - 1; i >= 0; i--) if (hidS.has(lanes[i].k)) lanes.splice(i, 1);
   } else lanes.push({ k: null, rows: V.data.rows });
+  sortByOrder(lanes, l => l.k, V, 'sub_group_order');
   const rerender = () => { const top = sc.scrollTop; host.innerHTML = ''; renderBoard(host, V); $('.scroll', host).scrollTop = top; };
   for (const lane of lanes) {
     const lk = 'lane/' + lane.k;

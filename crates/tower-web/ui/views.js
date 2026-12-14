@@ -147,24 +147,46 @@ function keysFor(g, prop) {
   if (!seen.has('null')) seen.set('null', null);
   return [...seen.values()];
 }
-function groupVisList(keys, ck, label) {
+/** All group keys as rows (option order first): `ck` = the hidden list's cfg key, `label` = the row's label.
+ *  `orderKey` (group_order / sub_group_order): rows are drag-sortable and the list shows the view's group
+ *  order — what you drag is what the gallery renders; a drop writes the full order like `board_order`. */
+function groupVisList(keys, ck, label, orderKey) {
   const cfg = S.cfg; const hid = new Set((cfg[ck] || []).map(gkey));
   const all = [...keys]; for (const k of cfg[ck] || []) if (!all.some(x => gkey(x) === gkey(k))) all.push(k);
+  if (orderKey) sortByOrder(all, k => gkey(k), S, orderKey);
   const box = h('div', { class: 'vs-groups' });
   box.append(h('div', { class: 'rowf' },
     h('button', { class: 'btn sm', onclick: () => { delete cfg[ck]; vsApply(false); } }, t('groups.show_all')),
     h('button', { class: 'btn sm', onclick: () => { cfg[ck] = all; vsApply(false); } }, t('groups.hide_all'))));
-  for (const k of all.slice(0, 300)) box.append(h('label', { class: 'colrow' },
-    h('input', { type: 'checkbox', class: 'check', checked: !hid.has(gkey(k)), onchange: e => {
-      const cur = (cfg[ck] || []).filter(x => gkey(x) !== gkey(k)); if (!e.target.checked) cur.push(k);
-      if (cur.length) cfg[ck] = cur; else delete cfg[ck];
-      vsApply(false);
-    } }), h('span', { class: 'grow' }, label(k))));
+  if (orderKey) box.append(h('div', { class: 'muted small' }, t('groups.drag_hint')));
+  let dragI = null;
+  all.slice(0, 300).forEach((k, i) => {
+    const row = h('label', { class: 'colrow', ...(orderKey ? { draggable: 'true' } : {}) },
+      orderKey ? h('span', { class: 'grip muted' }, '⋮⋮') : null,
+      h('input', { type: 'checkbox', class: 'check', checked: !hid.has(gkey(k)), onchange: e => {
+        const cur = (cfg[ck] || []).filter(x => gkey(x) !== gkey(k)); if (!e.target.checked) cur.push(k);
+        if (cur.length) cfg[ck] = cur; else delete cfg[ck];
+        vsApply(false);
+      } }), h('span', { class: 'grow' }, label(k)));
+    if (orderKey) {
+      labelDrag(row, () => { dragI = i; });
+      row.addEventListener('dragend', () => { dragI = null; box.querySelectorAll('.dropat').forEach(x => x.classList.remove('dropat')); });
+      row.addEventListener('dragover', e => { if (dragI != null && dragI !== i) { e.preventDefault(); row.classList.add('dropat'); } });
+      row.addEventListener('dragleave', () => row.classList.remove('dropat'));
+      row.addEventListener('drop', e => {
+        e.preventDefault(); row.classList.remove('dropat');
+        if (dragI == null || dragI === i) return;
+        const a = all.slice(); a.splice(i, 0, ...a.splice(dragI, 1)); dragI = null;
+        cfg[orderKey] = a; vsApply(false);
+      });
+    }
+    box.append(row);
+  });
   return box;
 }
-function dateAndDir(b, g, hiddenKey) {
+function dateAndDir(b, g, hiddenKey, orderKey) {
   const f = FLD(S.entity, g.field);
-  if (DATEK.has(f?.kind)) b.append(vsH(t('group.date_by')), vsSelect([['day', t('date.day')], ['month', t('date.month')], ['year', t('date.year')]], ['day', 'year'].includes(g.by) ? g.by : 'month', v => { g.by = v; delete S.cfg[hiddenKey]; S.collapsed.clear(); }));
+  if (DATEK.has(f?.kind)) b.append(vsH(t('group.date_by')), vsSelect([['day', t('date.day')], ['month', t('date.month')], ['year', t('date.year')]], ['day', 'year'].includes(g.by) ? g.by : 'month', v => { g.by = v; delete S.cfg[hiddenKey]; if (orderKey) delete S.cfg[orderKey]; S.collapsed.clear(); }));
   b.append(vsH(t('group.dir')), vsSelect([['asc', t('sort.asc')], ['desc', t('sort.desc')]], g.dir === 'desc' ? 'desc' : 'asc', v => { g.dir = v === 'desc' ? 'desc' : null; }));
 }
 function vsGroup(b) {
@@ -180,14 +202,14 @@ function vsGroup(b) {
   const fields = ENT(ek).fields.filter(GROUPABLE);
   b.append(vsH(t('view.group_by')), vsSelect([['', t('view.none')], ...fields.map(f => [f.key, f.label])], cfg.group?.field || '', v => {
     cfg.group = v ? { field: v, by: null, dir: null } : null;
-    delete cfg.hidden_groups; delete cfg.show_empty_groups;
-    if (!v || cfg.sub_group?.field === v) { delete cfg.sub_group; delete cfg.hidden_sub_groups; }
+    delete cfg.hidden_groups; delete cfg.show_empty_groups; delete cfg.group_order;
+    if (!v || cfg.sub_group?.field === v) { delete cfg.sub_group; delete cfg.hidden_sub_groups; delete cfg.sub_group_order; }
     S.collapsed.clear();
   }));
   const g = cfg.group; if (!g || !FLD(ek, g.field)) return;
-  dateAndDir(b, g, 'hidden_groups');
+  dateAndDir(b, g, 'hidden_groups', 'group_order');
   if (groupOptionKeys(g).length) b.append(vsToggle(t('view.hide_empty'), !cfg.show_empty_groups, on => setOpt('show_empty_groups', !on), false));
-  b.append(vsH(t('group.visible')), groupVisList(keysFor(g, 'g'), 'hidden_groups', k => groupLabel(k)));
+  b.append(vsH(t('group.visible')), groupVisList(keysFor(g, 'g'), 'hidden_groups', k => groupLabel(k), 'group_order'));
 }
 function vsSub(b) {
   const cfg = S.cfg, ek = S.entity; const board = S.vtype === 'board';
@@ -197,11 +219,11 @@ function vsSub(b) {
   const fields = ENT(ek).fields.filter(GROUPABLE).filter(f => f.key !== main);
   b.append(vsH(t('view.sub_group_by')), vsSelect([['', t('view.none')], ...fields.map(f => [f.key, f.label])], cfg.sub_group?.field || '', v => {
     if (v) cfg.sub_group = { field: v, by: null, dir: null }; else delete cfg.sub_group;
-    delete cfg.hidden_sub_groups; S.collapsed.clear();
+    delete cfg.hidden_sub_groups; delete cfg.sub_group_order; S.collapsed.clear();
   }));
   const g = cfg.sub_group; if (!g || !FLD(ek, g.field)) return;
-  dateAndDir(b, g, 'hidden_sub_groups');
-  b.append(vsH(t('sub.visible')), groupVisList(keysFor(g, 's'), 'hidden_sub_groups', k => groupLabel(k, true)));
+  dateAndDir(b, g, 'hidden_sub_groups', 'sub_group_order');
+  b.append(vsH(t('sub.visible')), groupVisList(keysFor(g, 's'), 'hidden_sub_groups', k => groupLabel(k, true), 'sub_group_order'));
 }
 function vsColor(b) {
   const cfg = S.cfg; const rules = cfg.colors || [];

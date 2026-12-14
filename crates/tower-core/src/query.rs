@@ -75,6 +75,14 @@ pub struct ViewConfig {
     /// Absent/empty: the field's option order. Values not listed follow in option order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub board_order: Vec<Value>,
+    /// manual group order of this view (group keys, `null` = "Ohne …"), set by dragging entries on the
+    /// view settings' grouping page. Absent/empty: the query's order (option / key order). Values not
+    /// listed follow in the query's order — the same rule as `board_order`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_order: Vec<Value>,
+    /// manual sub-group order (sub-group keys), same rule as `group_order`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sub_group_order: Vec<Value>,
     /// conditional colour: first rule whose condition matches colours the row/card
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colors: Vec<ColorRule>,
