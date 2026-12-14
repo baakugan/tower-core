@@ -181,6 +181,33 @@ pub fn bad(s: &str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, s.into())
 }
 
+/// ADR 0052 §5: may `user` see `entity` — true when no module owns it or its owner is permitted.
+fn entity_visible(st: &AppState, user: &str, entity: &str) -> bool {
+    st.db.read(|c| Ok(tower_core::module::entity_permitted(c, user, entity))).unwrap_or(true)
+}
+
+/// ADR 0052 §5: refuse an entity of a module the user may not see — a hidden door answers exactly like a
+/// missing one (404 "not found").
+fn gate_entity(st: &AppState, user: &str, entity: &str) -> R<()> {
+    if entity_visible(st, user, entity) {
+        Ok(())
+    } else {
+        Err(ApiError(StatusCode::NOT_FOUND, "not found".into()))
+    }
+}
+
+/// ADR 0052 §5: a nav door shows only if its key is an entity of a permitted module or a page of a permitted
+/// module; keys that are neither (the domain door, Start) always show.
+fn nav_key_visible(st: &AppState, user: &str, key: &str) -> bool {
+    if registry().get(key).is_some() {
+        return entity_visible(st, user, key);
+    }
+    if let Some(m) = st.modules.iter().find(|m| m.pages().contains(&key)) {
+        return st.db.read(|c| Ok(tower_core::module::permits(c, user, m.permission()))).unwrap_or(true);
+    }
+    true
+}
+
 // ── auth ────────────────────────────────────────────────────────────────────
 
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -354,14 +381,16 @@ pub fn views_json(db: &Db, viewer: Option<&str>) -> anyhow::Result<Vec<Value>> {
 
 async fn meta(State(st): S, axum::Extension(u): axum::Extension<User>) -> R<Json<Value>> {
     let options = st.db.read(|c| load_options(c))?;
+    let entities: Vec<&tower_core::schema::Entity> = registry().entities.iter().filter(|e| entity_visible(&st, &u.name, e.key)).collect();
+    let nav: Vec<&'static str> = st.spec.nav.iter().copied().filter(|k| nav_key_visible(&st, &u.name, k)).collect();
     let mut out = json!({
         "user": u.name, "csrf": u.csrf,
-        "entities": registry().entities,
+        "entities": entities,
         "options": options,
         "views": views_json(&st.db, Some(&u.name))?,
         "me": {"name": u.name, "prefs": st.db.read(|c| tower_core::prefs::all(c, &u.name))?},
         "door_settings": st.db.read(|c| tower_core::door_settings::all(c))?,
-        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang, "layout": st.spec.layout.as_str(), "corner": st.spec.corner && !st.spec.corner_off.contains(&u.name.as_str())},
+        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": nav, "lang": st.spec.lang, "layout": st.spec.layout.as_str(), "corner": st.spec.corner && !st.spec.corner_off.contains(&u.name.as_str())},
         "lang": st.spec.lang,
         "app_version": st.spec.app.version,
         "modules": modules_json(&st, &u.name),
@@ -375,8 +404,8 @@ async fn meta(State(st): S, axum::Extension(u): axum::Extension<User>) -> R<Json
 
 /// `/api/meta.modules`: the enabled modules the user may see (core first), with their job kinds.
 fn modules_json(st: &AppState, user: &str) -> Value {
-    json!(st.modules.iter().filter(|m| tower_core::module::permits(user, m.permission())).map(|m| json!({
-        "id": m.id(), "label": m.label(), "permission": m.permission(), "jobs": m.job_kinds(),
+    json!(st.modules.iter().filter(|m| st.db.read(|c| Ok(tower_core::module::permits(c, user, m.permission()))).unwrap_or(true)).map(|m| json!({
+        "id": m.id(), "label": m.label(), "permission": m.permission(), "pages": m.pages(), "jobs": m.job_kinds(),
     })).collect::<Vec<_>>())
 }
 
@@ -403,9 +432,9 @@ pub fn mcp_reach(mods: &[Arc<dyn Module>]) -> Value {
 /// `/api/meta.actions`: every registered row action of the visible modules, in module order.
 fn actions_json(st: &AppState, user: &str) -> Value {
     json!(st.modules.iter()
-        .filter(|m| tower_core::module::permits(user, m.permission()))
+        .filter(|m| st.db.read(|c| Ok(tower_core::module::permits(c, user, m.permission()))).unwrap_or(true))
         .flat_map(|m| m.row_actions().iter())
-        .filter(|a| tower_core::module::permits(user, a.permission))
+        .filter(|a| st.db.read(|c| Ok(tower_core::module::permits(c, user, a.permission))).unwrap_or(true))
         .collect::<Vec<_>>())
 }
 
@@ -442,7 +471,8 @@ struct InsightIn {
 /// `POST /api/insight/{entity} {ids}` → `{marks}`: what the X-ray view (hold Opt/Alt) paints. Core contributes
 /// field provenance (who wrote each field last; an agent → `agent`) and a technical row line; every module
 /// adds its own marks via `Module::insights`. Read-only; capped at 2000 rows (the open table view).
-async fn insight(State(st): S, Path(entity): Path<String>, Json(b): Json<InsightIn>) -> R<Json<Value>> {
+async fn insight(State(st): S, axum::Extension(u): axum::Extension<User>, Path(entity): Path<String>, Json(b): Json<InsightIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let e = registry().get(&entity).ok_or_else(|| bad("unknown entity"))?;
     let ids: Vec<i64> = b.ids.into_iter().take(2000).collect();
     let ids_json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into());
@@ -494,7 +524,8 @@ pub fn run_query(db: &Db, q: &QueryIn) -> R<Value> {
     Ok(serde_json::to_value(res).map_err(|e| anyhow!(e))?)
 }
 
-async fn query_rows(State(st): S, Json(q): Json<QueryIn>) -> R<Json<Value>> {
+async fn query_rows(State(st): S, axum::Extension(u): axum::Extension<User>, Json(q): Json<QueryIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &q.entity)?;
     let db = st.db.clone();
     let v = tokio::task::spawn_blocking(move || run_query(&db, &q)).await.map_err(|e| anyhow!("{e}"))??;
     Ok(Json(v))
@@ -502,7 +533,8 @@ async fn query_rows(State(st): S, Json(q): Json<QueryIn>) -> R<Json<Value>> {
 
 /// `POST /api/chart` (same body as `/api/query`): the view's rows folded into chart buckets
 /// (`tower_core::chart`). 400 when `config.chart` is not a v1 chart.
-async fn chart_rows(State(st): S, Json(q): Json<QueryIn>) -> R<Json<Value>> {
+async fn chart_rows(State(st): S, axum::Extension(u): axum::Extension<User>, Json(q): Json<QueryIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &q.entity)?;
     let e = registry().get(&q.entity).ok_or_else(|| bad("unknown entity"))?;
     if tower_core::chart::ChartCfg::parse(q.config.chart.as_ref()).is_none() {
         return Err(bad("config.chart is not a v1 chart"));
@@ -636,7 +668,8 @@ pub fn emit(st: &AppState, entity: &str, ids: &[i64], actor: &str, batch: Option
     tower_core::module::emit(&st.events, entity, ids, actor, batch);
 }
 
-async fn get_row(State(st): S, Path((entity, id)): Path<(String, i64)>) -> R<Json<Value>> {
+async fn get_row(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, id)): Path<(String, i64)>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let e = registry().get(&entity).ok_or_else(|| bad("unknown entity"))?;
     let mut row = st.db.read(|c| query::get_row(c, e, id))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "not found".into()))?;
     let note = row.get("note_md").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -676,7 +709,8 @@ async fn get_row(State(st): S, Path((entity, id)): Path<(String, i64)>) -> R<Jso
 /// view's tooltip field `?body=<key>` (empty = no body) and closed by the newest change of `?track=<key>`
 /// (absent = the entity's first status field) — see [`query::get_tip`]. 404 for an entity without
 /// `tip_fields` and without a `body` key, or a missing / trashed row. Same auth as the row read.
-async fn get_tip(State(st): S, Path((entity, id)): Path<(String, i64)>, req: Request) -> R<Json<Value>> {
+async fn get_tip(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, id)): Path<(String, i64)>, req: Request) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let e = registry().get(&entity).ok_or_else(|| bad("unknown entity"))?;
     let param = |name: &str| req.uri().query().and_then(|q| q.split('&').find_map(|p| p.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| v)));
     let (body, track) = (param("body"), param("track"));
@@ -694,6 +728,7 @@ struct PatchIn {
 }
 
 async fn patch_row(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, id)): Path<(String, i64)>, Json(b): Json<PatchIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let actor = u.name.clone();
     let ent = entity.clone();
     let (v, batch) = st.db.write(|c| write::update(c, &actor, &ent, id, b.version, &b.changes))?;
@@ -710,6 +745,7 @@ struct RelIn {
 
 /// Pipette drop (ADR 0011 C3): link one record into an editable relation. `{"batch": null}` = already linked.
 async fn add_rel(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, id)): Path<(String, i64)>, Json(b): Json<RelIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let actor = u.name.clone();
     let ent = entity.clone();
     let r = st.db.write(|c| write::add_rel(c, &actor, &ent, id, &b.field, b.target))?;
@@ -739,6 +775,7 @@ struct CreateIn {
 }
 
 async fn create_row(State(st): S, axum::Extension(u): axum::Extension<User>, Path(entity): Path<String>, Json(b): Json<CreateIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let actor = u.name.clone();
     let ent = entity.clone();
     let (id, batch) = st.db.write(|c| write::create(c, &actor, &ent, &b.values))?;
@@ -757,6 +794,7 @@ struct BulkIn {
 }
 
 async fn bulk(State(st): S, axum::Extension(u): axum::Extension<User>, Path(entity): Path<String>, Json(b): Json<BulkIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     if b.ids.is_empty() || b.ids.len() > 5000 {
         return Err(bad("1..5000 ids"));
     }
@@ -778,6 +816,7 @@ struct OptDelIn {
 /// Retire an option: `dry` returns how many rows carry it; otherwise strips it from them (one undo step) and
 /// removes it from the option list.
 async fn delete_option(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, field)): Path<(String, String)>, Json(b): Json<OptDelIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let actor = u.name.clone();
     let (ent, fld) = (entity.clone(), field.clone());
     let (n, batch) = st.db.write(|c| write::delete_option(c, &actor, &ent, &fld, &b.name, b.dry)).map_err(|e| bad(&e.to_string()))?;
@@ -799,6 +838,7 @@ struct OptEditIn {
 
 /// Edit an option (Notion's option menu): rename — rows + saved views follow, one undo step — and/or recolour.
 async fn edit_option(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, field)): Path<(String, String)>, Json(b): Json<OptEditIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let actor = u.name.clone();
     let (ent, fld) = (entity.clone(), field.clone());
     let (n, batch) = st.db.write(|c| write::edit_option(c, &actor, &ent, &fld, &b.name, b.new_name.as_deref(), b.color.as_deref())).map_err(|e| bad(&e.to_string()))?;
@@ -816,6 +856,7 @@ struct OptOrderIn {
 
 /// New option order (filter value list ↑/↓ / drag); `entity`/`field` is the option source (options_from).
 async fn order_options(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, field)): Path<(String, String)>, Json(b): Json<OptOrderIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     st.db.write(|c| write::reorder_options(c, &entity, &field, &b.names)).map_err(|e| bad(&e.to_string()))?;
     // `options` tells other open tabs to redraw (board columns / groups follow the option order)
     let _ = st.events.send(json!({"kind": "views", "options": true, "actor": u.name}).to_string());
@@ -823,6 +864,7 @@ async fn order_options(State(st): S, axum::Extension(u): axum::Extension<User>, 
 }
 
 async fn trash(State(st): S, axum::Extension(u): axum::Extension<User>, Path(entity): Path<String>, Json(b): Json<BulkIn>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let actor = u.name.clone();
     let ent = entity.clone();
     let batch = st.db.write(|c| write::set_trashed(c, &actor, &ent, &b.ids, !b.restore))?;
@@ -866,8 +908,8 @@ struct TextQ {
 fn wiki_of(st: &AppState, user: &str, lang: Option<&str>) -> tower_core::wiki::Wiki {
     let lang = tower_core::wiki_i18n::Lang::parse(lang);
     // prose is read per request from <prefix>_DOC (a doc edit shows without a deploy; no docs = facts only)
-    tower_core::wiki::Wiki::new(&st.modules, &st.wiki_tools, user)
-        .with_docs(tower_core::wiki_docs::Docs::load_lang(&tower_core::wiki_docs::default_root(), lang))
+    let w = st.db.read(|c| Ok(tower_core::wiki::Wiki::new(&st.modules, &st.wiki_tools, c, user))).expect("wiki read");
+    w.with_docs(tower_core::wiki_docs::Docs::load_lang(&tower_core::wiki_docs::default_root(), lang))
         .with_lang(lang)
 }
 
@@ -900,14 +942,17 @@ async fn wiki_lead(State(st): S, axum::Extension(u): axum::Extension<User>, Path
     w.lead_of(&id).map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("lead: {id} has no module lead")))
 }
 
-async fn search(State(st): S, Q(q): Q<TextQ>) -> R<Json<Value>> {
+async fn search(State(st): S, axum::Extension(u): axum::Extension<User>, Q(q): Q<TextQ>) -> R<Json<Value>> {
     if q.q.trim().len() < 2 {
         return Ok(Json(json!([])));
     }
-    Ok(Json(json!(st.db.read(|c| query::search(c, q.q.trim(), 8))?)))
+    let hits = st.db.read(|c| query::search(c, q.q.trim(), 8))?;
+    let hits: Vec<Value> = hits.into_iter().filter(|h| entity_visible(&st, &u.name, h["entity"].as_str().unwrap_or(""))).collect();
+    Ok(Json(json!(hits)))
 }
 
-async fn candidates(State(st): S, Path(entity): Path<String>, Q(q): Q<TextQ>) -> R<Json<Value>> {
+async fn candidates(State(st): S, axum::Extension(u): axum::Extension<User>, Path(entity): Path<String>, Q(q): Q<TextQ>) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let e = registry().get(&entity).ok_or_else(|| bad("unknown entity"))?;
     Ok(Json(json!(st.db.read(|c| query::candidates(c, e, q.q.trim(), 30))?)))
 }
@@ -934,6 +979,7 @@ async fn file(State(st): S, Path(name): Path<String>, Q(q): Q<FileQ>) -> Respons
 }
 
 async fn upload(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, id)): Path<(String, i64)>, mut mp: Multipart) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let e = registry().get(&entity).ok_or_else(|| bad("unknown entity"))?;
     let mut added = Vec::new();
     let mut batches = Vec::new();
@@ -1002,6 +1048,7 @@ fn clean_name(n: Option<&str>, ext: &str) -> String {
 }
 
 async fn doc_upload(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, id)): Path<(String, i64)>, mut mp: Multipart) -> R<Json<Value>> {
+    gate_entity(&st, &u.name, &entity)?;
     let e = registry().get(&entity).ok_or_else(|| bad("unknown entity"))?;
     let table = e.table;
     let exists = st.db.read(|c| Ok(c.query_row(&format!("SELECT 1 FROM {table} WHERE id = ?"), [id], |_| Ok(())).optional()?.is_some()))?;
@@ -1036,6 +1083,8 @@ async fn doc_upload(State(st): S, axum::Extension(u): axum::Extension<User>, Pat
 }
 
 async fn doc_delete(State(st): S, axum::Extension(u): axum::Extension<User>, Path(doc): Path<i64>) -> R<Json<Value>> {
+    let (ek0, _) = st.db.read(|c| write::document_owner(c, doc))?;
+    gate_entity(&st, &u.name, &ek0)?;
     let (entity, rid) = st.db.write(|c| {
         let tx = c.transaction()?;
         let (entity, rid, name): (String, i64, String) =
@@ -1103,6 +1152,7 @@ struct ImgOp {
 
 async fn image_op(State(st): S, axum::Extension(u): axum::Extension<User>, Path(img): Path<i64>, Json(b): Json<ImgOp>) -> R<Json<Value>> {
     let ek = b.entity.clone().or_else(|| registry().entities.iter().find(|e| e.image_table.is_some()).map(|e| e.key.to_string())).unwrap_or_default();
+    gate_entity(&st, &u.name, &ek)?;
     if tower_core::schema::image_table(&ek).is_none() {
         return Err(bad("entity has no images"));
     }
@@ -1134,6 +1184,8 @@ struct DocOp {
 
 /// `POST /api/docs/{id}` — reorder the documents of `id`'s row. Undoable (`_doc_link`).
 async fn doc_op(State(st): S, axum::Extension(u): axum::Extension<User>, Path(doc): Path<i64>, Json(b): Json<DocOp>) -> R<Json<Value>> {
+    let (ek0, _) = st.db.read(|c| write::document_owner(c, doc))?;
+    gate_entity(&st, &u.name, &ek0)?;
     let (ek, rid, batch) = st.db.write(|c| {
         let tx = c.transaction()?;
         let (ek, rid) = write::document_owner(&tx, doc)?;
@@ -1159,7 +1211,7 @@ struct HistQ {
 
 /// The whole audit log, newest first, paged by `before` (audit id). Each entry carries the row's current
 /// title (registry title expression; trashed rows included) so the page can link to it.
-async fn history_list(State(st): S, Q(q): Q<HistQ>) -> R<Json<Value>> {
+async fn history_list(State(st): S, axum::Extension(u): axum::Extension<User>, Q(q): Q<HistQ>) -> R<Json<Value>> {
     let lim = q.limit.unwrap_or(200).clamp(1, 1000);
     let v = st.db.read(|c| {
         let mut s = c.prepare(
@@ -1196,6 +1248,7 @@ async fn history_list(State(st): S, Q(q): Q<HistQ>) -> R<Json<Value>> {
         }
         Ok(v)
     })?;
+    let v: Vec<Value> = v.into_iter().filter(|x| entity_visible(&st, &u.name, x["entity"].as_str().unwrap_or(""))).collect();
     Ok(Json(json!(v)))
 }
 
@@ -1277,7 +1330,20 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
     let mut app: Router = core.with_state(st.clone());
     for m in &st.modules {
         if let Some(r) = m.routes(st.host.clone()) {
-            app = app.nest(&format!("/api/m/{}", m.id()), r);
+            let perm = m.permission();
+            let st2 = st.clone();
+            let guarded = r.layer(middleware::from_fn(move |req: Request, next: Next| {
+                let st2 = st2.clone();
+                async move {
+                    let Some(u) = req.extensions().get::<User>() else { return next.run(req).await };
+                    if st2.db.read(|c| Ok(tower_core::module::permits(c, &u.name, perm))).unwrap_or(true) {
+                        next.run(req).await
+                    } else {
+                        (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))).into_response()
+                    }
+                }
+            }));
+            app = app.nest(&format!("/api/m/{}", m.id()), guarded);
         }
     }
     app.layer(middleware::from_fn_with_state(st.clone(), auth_mw))
@@ -1451,5 +1517,88 @@ mod pipette_exposure {
             QUICKBAR_JS.contains("held: () => S.q"),
             "quickbar.js exports zw.q.held()"
         );
+    }
+}
+
+#[cfg(test)]
+mod grants_tests {
+    //! ADR 0052 §5: the entity gate and the meta / nav / search filtering on a synthetic gated module.
+    use super::*;
+    use tower_core::schema::Entity;
+    use std::sync::{Arc, OnceLock};
+
+    struct Gated;
+    fn ent() -> &'static [Entity] {
+        static E: OnceLock<Vec<Entity>> = OnceLock::new();
+        E.get_or_init(|| vec![Entity {
+            key: "gatedent", label: "Gated", singular: "Gated", table: "gatedent", title_tpl: "{a}.name", title_field: "name",
+            icon: "", fields: vec![tower_core::schema::col("name", "Name", tower_core::schema::Kind::Title)],
+            has_images: false, image_table: None, searchable: true, tool_args: &[], tip_fields: &[],
+        }])
+    }
+    impl Module for Gated {
+        fn id(&self) -> &'static str { "gated" }
+        fn label(&self) -> &'static str { "Gated" }
+        fn permission(&self) -> Option<&'static str> { Some("gated") }
+        fn entities(&self) -> &'static [Entity] { ent() }
+        fn migrations(&self) -> &'static [tower_core::Migration] {
+            &[tower_core::Migration { name: "001_gated", sql: "CREATE TABLE gatedent (id INTEGER PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, name TEXT NOT NULL DEFAULT '');" }]
+        }
+        fn pages(&self) -> &'static [&'static str] { &["gatedpage"] }
+    }
+
+    static SPEC: AppSpec = AppSpec {
+        app: tower_core::app::App { name: "t", version: "0", env_prefix: "T", db_file: "t.db", doc_home: "", bin: "t", port: 0 },
+        cookie: "t", theme_color: "#000", icon_letter: "T", icon_ink: "#fff", touch_icon: &[],
+        home: None, nav: &["gatedent"], lang: "en", css: "", layout: Layout::Sidebar, corner: false, corner_off: &[],
+    };
+    struct NoHooks;
+    impl AppHooks for NoHooks {}
+
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    fn st() -> AppState {
+        let mods: Vec<Arc<dyn Module>> = vec![Arc::new(Gated)];
+        tower_core::module::init_registry(&mods).unwrap();
+        let dir = std::env::temp_dir().join(format!("twg-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Db::open(&dir.join("t.db")).unwrap());
+        db.write(|c| Ok(c.execute("INSERT INTO users (name, pw_hash, created_at, role) VALUES ('philip','','','*'),('artur','','','')", [])?)).unwrap();
+        let (tx, _) = broadcast::channel(1);
+        AppState {
+            db: db.clone(),
+            store: Store::new(dir.clone()),
+            events: tx.clone(),
+            secure_cookie: false,
+            modules: mods,
+            host: Arc::new(Host { db, data: dir, events: tx }),
+            spec: &SPEC,
+            hooks: Arc::new(NoHooks),
+            wiki_tools: vec![],
+        }
+    }
+
+    #[test]
+    fn hidden_module_entity_is_refused_by_the_gate() {
+        let st = st();
+        // philip holds `*` → the gated entity passes; artur holds nothing → the door answers 404
+        assert!(gate_entity(&st, "philip", "gatedent").is_ok());
+        assert!(gate_entity(&st, "artur", "gatedent").is_err());
+        assert!(entity_visible(&st, "philip", "gatedent"));
+        assert!(!entity_visible(&st, "artur", "gatedent"));
+    }
+
+    #[test]
+    fn meta_entities_and_nav_drop_the_hidden_module() {
+        let st = st();
+        // meta.entities: the gated entity is in the registry but only visible to philip
+        let vis = |u: &str| registry().entities.iter().filter(|e| entity_visible(&st, u, e.key)).count();
+        assert_eq!(vis("philip"), 1);
+        assert_eq!(vis("artur"), 0);
+        // nav: an entity door and a page door of the hidden module both drop for artur, stay for philip
+        assert!(nav_key_visible(&st, "philip", "gatedent"));
+        assert!(nav_key_visible(&st, "philip", "gatedpage"));
+        assert!(!nav_key_visible(&st, "artur", "gatedent"));
+        assert!(!nav_key_visible(&st, "artur", "gatedpage"));
     }
 }

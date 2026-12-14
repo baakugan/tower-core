@@ -564,7 +564,10 @@ const addrOf = (ek, id) => `#e=${ek}&re=${ek}&row=${id}`;
 /* Page addresses (0.10.47): Start, Prüfliste, History are '#start' / '#review' / '#history'; a detail opened on one of
    them carries the page in front ('#review&re=products&row=5'), so closing it / Back returns to that page, not Start.
    The wiki page's address is '#wiki=<key>[&rec=<entity>:<id>]' (ADR 0045 §6). */
-const pageOf = hash => { const p = (/^#([a-z]+)(?:&|$)/.exec(hash || '') || /^#(wiki)=/.exec(hash || '') || [])[1]; return p && (p === 'start' || p === 'history' || zw.pages[p]) ? p : null; };
+/** ADR 0052 §5: the pages this viewer may open — Start / History always, else a page of a module the meta
+ *  lists for them (`meta.modules[].pages`). A hidden module's page is refused, so `#<page>` opens nothing. */
+const pageOk = p => p === 'start' || p === 'history' || (M.modules || []).some(m => (m.pages || []).includes(p));
+const pageOf = hash => { const p = (/^#([a-z]+)(?:&|$)/.exec(hash || '') || /^#(wiki)=/.exec(hash || '') || [])[1]; return p && (p === 'start' || p === 'history' || (zw.pages[p] && pageOk(p))) ? p : null; };
 const baseHash = () => S.start ? '#start' : S.hist ? '#history' : S.doc ? `#doc=${S.doc.id}${S.doc.of ? '&of=' + S.doc.of : ''}` : S.review ? (zw.pages[S.page]?.addr?.() || `#${S.page}`) : `#e=${S.entity}&v=${S.viewId ?? ''}`;
 /** A page shows itself: push a history entry (Back returns to the previous page); replace only a bare first address. */
 function pageHash(h) {
