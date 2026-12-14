@@ -39,6 +39,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "001_kernel", sql: include_str!("../migrations/tower/001_kernel.sql") },
     Migration { name: "002_door_settings", sql: include_str!("../migrations/tower/002_door_settings.sql") },
     Migration { name: "003_view_tip_field", sql: include_str!("../migrations/tower/003_view_tip_field.sql") },
+    Migration { name: "004_user_role", sql: include_str!("../migrations/tower/004_user_role.sql") },
 ];
 
 /// The tables the kernel migrations create.

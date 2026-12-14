@@ -41,6 +41,16 @@ pub fn set_password(c: &Connection, user: &str, pw: &str) -> Result<()> {
     Ok(())
 }
 
+/// ADR 0052 §1: set a user's module-grant list. `*` = everything; a comma-separated list = unlocks; empty =
+/// none. Never touches the password or sessions (grants are read live per request).
+pub fn set_role(c: &Connection, user: &str, role: &str) -> Result<()> {
+    let n = c.execute("UPDATE users SET role = ? WHERE name = ?", params![role, user.to_lowercase()])?;
+    if n == 0 {
+        bail!("unknown user {}", user.to_lowercase());
+    }
+    Ok(())
+}
+
 fn epoch() -> i64 {
     chrono::Utc::now().timestamp()
 }

@@ -301,11 +301,11 @@ impl Wiki {
     /// (`tower_mcp::core_tools()`), optionally merged with the domain module's in the app's `tools/list` order;
     /// they attach to the first module. Every module's own `mcp_tools()` is taken from the walk (a domain tool
     /// already in `core_tools` is not added twice).
-    pub fn new(mods: &[Arc<dyn Module>], core_tools: &[McpTool], user: &str) -> Wiki {
+    pub fn new(mods: &[Arc<dyn Module>], core_tools: &[McpTool], c: &Connection, user: &str) -> Wiki {
         let domain = mods.first().map(|m| m.id()).unwrap_or_default();
         let mut out = vec![];
         let mut sources = vec![];
-        for m in mods.iter().filter(|m| permits(user, m.permission())) {
+        for m in mods.iter().filter(|m| permits(c, user, m.permission())) {
             let id = m.id();
             let mut tools: Vec<ToolInfo> = vec![];
             if id == domain {
@@ -323,7 +323,7 @@ impl Wiki {
                 id,
                 label: m.label(),
                 permission: m.permission(),
-                actions: m.row_actions().iter().filter(|a| permits(user, a.permission)).copied().collect(),
+                actions: m.row_actions().iter().filter(|a| permits(c, user, a.permission)).copied().collect(),
                 jobs: m.job_kinds().to_vec(),
                 tools,
                 migrations: m.migrations().iter().map(|x| x.name).collect(),
@@ -1810,7 +1810,7 @@ mod tests {
         std::fs::write(dir.join("modules/paint.md"), "# Module `paint`\n\n## What it does\nPaints things (ADR 0042).\n\n<!-- wiki:action:paint.own -->\n### Own\nOwn words.\n").unwrap();
         std::fs::write(dir.join("decisions/0042-paint.md"), "# ADR 0042 — Paint\n\nStatus: accepted\n\nBody\n").unwrap();
         let mods: Vec<Arc<dyn Module>> = vec![Arc::new(crate::test_support::Things), Arc::new(Paint)];
-        let w = Wiki::new(&mods, &[], "philip").with_docs(Docs::load(&dir));
+        let w = Wiki::new(&mods, &[], &rusqlite::Connection::open_in_memory().unwrap(), "philip").with_docs(Docs::load(&dir));
         for key in ["action:paint.paint", "job:paint.paint"] {
             let items = bg(&w.page(None, key, None).unwrap().unwrap());
             assert_eq!(items[0]["name"], "Module Paint shop — modules/paint.md", "{key}: {items:?}");
@@ -1822,7 +1822,7 @@ mod tests {
         assert_eq!(own[0]["name"], "modules/paint.md");
         assert!(own[0]["md"].as_str().unwrap().contains("Own words"));
         // German label
-        let wd = Wiki::new(&mods, &[], "philip").with_docs(Docs::load(&dir)).with_lang(Lang::De);
+        let wd = Wiki::new(&mods, &[], &rusqlite::Connection::open_in_memory().unwrap(), "philip").with_docs(Docs::load(&dir)).with_lang(Lang::De);
         assert_eq!(bg(&wd.page(None, "action:paint.paint", None).unwrap().unwrap())[0]["name"], "Modul Paint shop — modules/paint.md");
         // the guard helper: module:paint has prose, entity:things / module:things have none
         let miss = w.prose_required_missing();
@@ -1833,7 +1833,7 @@ mod tests {
         std::fs::write(dir.join("modules/elsewhere.md"), "# Module `elsewhere`\n\nThere.\n\n<!-- wiki:entity:ghosts -->\n### Ghosts\nBoo.\n").unwrap();
         std::fs::create_dir_all(dir.join("platform")).unwrap();
         std::fs::write(dir.join("platform/x.md"), "# X\n<!-- wiki:entity:typo -->\n## T\nt\n").unwrap();
-        let dead = Wiki::new(&mods, &[], "philip").with_docs(Docs::load(&dir)).dead_links();
+        let dead = Wiki::new(&mods, &[], &rusqlite::Connection::open_in_memory().unwrap(), "philip").with_docs(Docs::load(&dir)).dead_links();
         assert!(!dead.iter().any(|d| d.contains("entity:ghosts")), "{dead:?}");
         assert!(dead.iter().any(|d| d.contains("entity:typo")), "{dead:?}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1881,7 +1881,7 @@ mod tests {
             | **Shelf (📚)** | Where things are kept. |\n").unwrap();
         let tool = McpTool { name: "get", writer: false, def: || json!({"name": "get", "inputSchema": {}}), call: |_, _| Ok(Value::Null) };
         let mods: Vec<Arc<dyn Module>> = vec![Arc::new(crate::test_support::Things), Arc::new(Shelf)];
-        let w = Wiki::new(&mods, &[tool], "philip").with_docs(Docs::load(&dir));
+        let w = Wiki::new(&mods, &[tool], &rusqlite::Connection::open_in_memory().unwrap(), "philip").with_docs(Docs::load(&dir));
         let place = |k: &str| w.page(None, k, None).unwrap().unwrap()["place"].clone();
         let crumbs = |p: &Value| p["crumbs"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
 

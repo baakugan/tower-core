@@ -158,6 +158,11 @@ pub trait Module: Send + Sync {
     fn permission(&self) -> Option<&'static str> {
         None
     }
+    /// The `zw.pages` ids this module owns (ADR 0052 §4): the nav / Start doors its UI registers. Served in
+    /// `meta.modules[].pages`; a nav door shows only for a permitted module. Empty = no page doors.
+    fn pages(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Entities the module adds to the registry. The binary assembles the registry from every module's
     /// entities at startup ([`init_registry`]); entity keys must be unique across modules.
     fn entities(&self) -> &'static [Entity] {
@@ -270,6 +275,13 @@ pub fn init_registry(mods: &[Arc<dyn Module>]) -> anyhow::Result<()> {
             all.push(e);
         }
     }
+    let mut emap: std::collections::HashMap<&'static str, &'static str> = std::collections::HashMap::new();
+    for m in mods {
+        for e in m.entities() {
+            emap.insert(e.key, m.id());
+        }
+    }
+    ENTITY_MOD.get_or_init(|| emap);
     crate::schema::init(all)?;
     let have = MODS.get_or_init(|| mods.to_vec());
     let a: Vec<&str> = have.iter().map(|m| m.id()).collect();
@@ -295,10 +307,33 @@ pub fn write_hooks() -> &'static [Arc<dyn WriteHook>] {
     HOOKS.get().expect("write hooks not registered — call module::init_registry at startup")
 }
 
-/// Permission check. Roles are not modelled yet (philip / artur hold `*`), so every logged-in user
-/// passes; this is the one place a real check lands when the first non-global permission exists.
-pub fn permits(_user: &str, _permission: Option<&str>) -> bool {
-    true
+/// Permission check (ADR 0052 §2): `None` → everyone; role `*` → everything; otherwise the user's
+/// comma-separated `users.role` list must contain the permission. A user without a row (MCP actors,
+/// `mcp:x`) is denied gated permissions.
+pub fn permits(c: &Connection, user: &str, permission: Option<&str>) -> bool {
+    let Some(perm) = permission else { return true };
+    let Ok(role) = c.query_row("SELECT role FROM users WHERE name = ?", [user], |r| r.get::<_, String>(0)) else {
+        return false;
+    };
+    if role == "*" {
+        return true;
+    }
+    role.split(',').any(|g| g.trim() == perm)
+}
+
+static ENTITY_MOD: OnceLock<std::collections::HashMap<&'static str, &'static str>> = OnceLock::new();
+
+/// The module that owns `entity` (ADR 0052 §4), or None when no registered module declares it.
+pub fn module_of(entity: &str) -> Option<&'static str> {
+    ENTITY_MOD.get().and_then(|m| m.get(entity).copied())
+}
+
+/// ADR 0052 §5: may `user` see `entity` — true when no module owns it or its owner is permitted.
+pub fn entity_permitted(c: &Connection, user: &str, entity: &str) -> bool {
+    match module_of(entity) {
+        Some(mid) => registered_or_empty().iter().find(|m| m.id() == mid).map(|m| permits(c, user, m.permission())).unwrap_or(true),
+        None => true,
+    }
 }
 
 /// HTTP glue shared by the server and module routes (axum types; only with feature `web`).
@@ -370,5 +405,64 @@ mod registry_tests {
         assert!(e.contains("module dup: entity things is already registered"), "{e}");
         let mods: Vec<Arc<dyn Module>> = vec![Arc::new(A("a")), Arc::new(A("a"))];
         assert!(init_registry(&mods).unwrap_err().to_string().contains("duplicate module id a"));
+    }
+}
+
+#[cfg(test)]
+mod grants_tests {
+    //! ADR 0052: the permits matrix, the entity→module map and the migration default.
+    use super::*;
+    use crate::test_support;
+
+    /// A DB with the kernel baseline (users table, role column added by 004).
+    fn db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        crate::ensure_migrations_table(&c).unwrap();
+        crate::migrate_module(&c, crate::TOWER, crate::MIGRATIONS).unwrap();
+        c
+    }
+
+    fn user(c: &Connection, name: &str, role: &str) {
+        c.execute("INSERT INTO users (name, pw_hash, created_at, role) VALUES (?, '', '', ?)", [name, role]).unwrap();
+    }
+
+    #[test]
+    fn permits_matrix() {
+        let c = db();
+        // None → everyone, no row needed
+        assert!(permits(&c, "nobody", None));
+        user(&c, "philip", "*");
+        user(&c, "artur", "");
+        user(&c, "kim", "mail,lab");
+        // `*` → everything
+        assert!(permits(&c, "philip", Some("mail")));
+        // list hit / miss
+        assert!(permits(&c, "kim", Some("mail")));
+        assert!(permits(&c, "kim", Some("lab")));
+        assert!(!permits(&c, "kim", Some("modlab")));
+        // empty role → no unlocks
+        assert!(!permits(&c, "artur", Some("mail")));
+        // unknown user → gated denied
+        assert!(!permits(&c, "ghost", Some("mail")));
+    }
+
+    #[test]
+    fn migration_default_is_star() {
+        let c = db();
+        // a user created without a role gets the column default `*`
+        c.execute("INSERT INTO users (name, pw_hash, created_at) VALUES ('new', '', '')", []).unwrap();
+        let role: String = c.query_row("SELECT role FROM users WHERE name = 'new'", [], |r| r.get(0)).unwrap();
+        assert_eq!(role, "*");
+    }
+
+    #[test]
+    fn entity_module_map_and_entity_permitted() {
+        test_support::init(); // registers Things (entity "things", no permission)
+        assert_eq!(module_of("things"), Some("things"));
+        assert_eq!(module_of("nope"), None);
+        let c = db();
+        // Things declares no permission → its entity is visible to everyone, even a gated user
+        assert!(entity_permitted(&c, "artur", "things"));
+        assert!(entity_permitted(&c, "ghost", "things"));
     }
 }
