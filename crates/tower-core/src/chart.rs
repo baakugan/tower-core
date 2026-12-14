@@ -18,8 +18,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-/// Row cap of the chart query (as the table query).
-const ROW_CAP: usize = 20_000;
+/// Row cap of the chart query: sized for sample tables (one row per 30 s is 86 400 rows a month); a capped
+/// chart keeps the newest rows, so a ranged chart loses its oldest end, never its present.
+const ROW_CAP: usize = 200_000;
 /// Row ids kept per cell for the drilldown.
 const IDS_CAP: usize = 200;
 /// Most X buckets emitted; a range of more buckets keeps only the buckets holding data.
@@ -62,7 +63,7 @@ fn bar() -> String {
 pub struct XAxis {
     #[serde(default)]
     pub field: Option<String>,
-    /// hour | day | week | month | year | hour_of_day | weekday (dates) · option · value
+    /// minute | hour | day | week | month | year | hour_of_day | weekday (dates) · option · value
     #[serde(default)]
     pub by: Option<String>,
     /// all | today | yesterday | last_24h | last_7d | last_30d | this_week | this_month | this_year
@@ -158,6 +159,7 @@ fn unit(by: &str) -> &str {
 fn unit_start(d: NaiveDateTime, u: &str) -> NaiveDateTime {
     let day = d.date();
     match u {
+        "minute" => day.and_hms_opt(d.hour(), d.minute(), 0).unwrap(),
         "hour" => day.and_hms_opt(d.hour(), 0, 0).unwrap(),
         "week" => (day - Duration::days(day.weekday().num_days_from_monday() as i64)).and_time(NaiveTime::MIN),
         "month" => day.with_day(1).unwrap().and_time(NaiveTime::MIN),
@@ -168,6 +170,7 @@ fn unit_start(d: NaiveDateTime, u: &str) -> NaiveDateTime {
 
 fn unit_next(d: NaiveDateTime, u: &str) -> NaiveDateTime {
     match u {
+        "minute" => d + Duration::minutes(1),
         "hour" => d + Duration::hours(1),
         "week" => d + Duration::days(7),
         "month" => {
@@ -182,6 +185,7 @@ fn unit_next(d: NaiveDateTime, u: &str) -> NaiveDateTime {
 /// Key + label of the bucket starting at `d` (a [`unit_start`]).
 fn date_key(d: NaiveDateTime, by: &str) -> (Value, Value) {
     match by {
+        "minute" => (json!(d.format("%Y-%m-%dT%H:%M").to_string()), json!(d.format("%Y-%m-%d %H:%M").to_string())),
         "hour" => (json!(d.format("%Y-%m-%dT%H").to_string()), json!(d.format("%Y-%m-%d %H:00").to_string())),
         "week" | "day" => {
             let s = d.format("%Y-%m-%d").to_string();
@@ -381,7 +385,7 @@ pub fn chart(c: &Connection, e: &Entity, cfg: &ViewConfig, extra: Option<FilterN
     let x_date = xf.is_some_and(|f| is_date(f.kind));
     let by = match (ch.x.by.as_deref(), xf) {
         (_, None) => "all",
-        (Some(b @ ("hour" | "day" | "week" | "month" | "year" | "hour_of_day" | "weekday")), Some(_)) if x_date => b,
+        (Some(b @ ("minute" | "hour" | "day" | "week" | "month" | "year" | "hour_of_day" | "weekday")), Some(_)) if x_date => b,
         (_, Some(_)) if x_date => "day",
         (_, Some(f)) if matches!(f.kind, Kind::Select | Kind::Status | Kind::Multi) => "option",
         _ => "value",
@@ -445,7 +449,7 @@ pub fn chart(c: &Connection, e: &Entity, cfg: &ViewConfig, extra: Option<FilterN
         }
     }
     let sql = format!(
-        "SELECT t.id, {x_expr}, {}, {}, {end_expr} FROM {} t WHERE {} ORDER BY t.id LIMIT {}",
+        "SELECT t.id, {x_expr}, {}, {}, {end_expr} FROM {} t WHERE {} ORDER BY t.id DESC LIMIT {}",
         yf.map(|f| f.expr.as_str()).unwrap_or("NULL"),
         gf.map(|f| f.expr.as_str()).unwrap_or("NULL"),
         e.table,
@@ -458,6 +462,7 @@ pub fn chart(c: &Connection, e: &Entity, cfg: &ViewConfig, extra: Option<FilterN
         .collect::<rusqlite::Result<_>>()?;
     let mut truncated = rows.len() > ROW_CAP;
     rows.truncate(ROW_CAP);
+    rows.reverse(); // ascending ids again: the drilldown ids stay sorted
 
     // ── buckets ──
     let mut xs = Buckets::default();
@@ -847,6 +852,18 @@ mod tests {
         // without span, a row outside the range is not there at all
         let r = run(&c, &e, json!({"v": 1, "x": {"field": "start_at", "by": "hour", "range": "last_24h"}}));
         assert_eq!(r["total"], json!(0.0));
+    }
+
+    #[test]
+    fn minute_buckets_fold_the_samples_of_one_minute() {
+        let (c, e) = setup();
+        add(&c, "s1", None, None, Some(100.0), Some("2026-12-09T15:29:10"), None);
+        add(&c, "s2", None, None, Some(140.0), Some("2026-12-09T15:29:40"), None);
+        add(&c, "s3", None, None, Some(60.0), Some("2026-12-09T15:30:05"), None);
+        // buckets only for the minutes a sample lands in: an outage compresses the line instead of dipping to 0
+        let r = run(&c, &e, json!({"v": 1, "x": {"field": "start_at", "by": "minute", "range": "last_24h"}, "y": {"agg": "avg", "field": "hours"}}));
+        assert_eq!(keys(&r), vec![json!("2026-12-09T15:29"), json!("2026-12-09T15:30")]);
+        assert_eq!(vals(&r, 0), vec![120.0, 60.0]);
     }
 
     #[test]
