@@ -50,7 +50,9 @@ pub struct AppSpec {
     /// Entity the UI opens first (None = the registry's first entity). `Some("start")` = the Start page is home for
     /// every user (slots or not) and lists the app's front doors (`nav`) on top as icon + label.
     pub home: Option<&'static str>,
-    /// Entities listed first in the sidebar, in this order (a separator follows; the rest after it).
+    /// The app's front doors, in this order: the nav (a separator follows; the rest after it), Start's Modules
+    /// row and the settings Doors section. A header-layout app with `home: "start"` shows them on Start, not
+    /// in the bar — the bar keeps brand + Start + pins.
     pub nav: &'static [&'static str],
     /// UI language (`"de"` | `"en"`, ADR 0018): the string table `tower-web/ui/i18n.js` picks, served as
     /// `/api/meta.lang` and templated into `<html lang>` of index/login (each app passes its own).

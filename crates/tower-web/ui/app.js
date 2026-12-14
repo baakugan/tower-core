@@ -1181,6 +1181,9 @@ function renderSide() {
   const header = M.app?.layout === 'header';
   // nav = entity keys; in an app's nav list a module page id (zw.pages, e.g. '#queue') is a page link
   const main = (M.app?.nav || []).filter(k => ENT(k) || zw.pages[k]);
+  // Header layout with Start as home (Philip, 2026-12-14): the bar keeps brand + Start + the user's pins —
+  // the doors live on Start's Modules row (the same `nav` list), so no door icons follow the pins' separator.
+  const barDoors = !(header && M.app?.home === HOME_ID);
   // nav = front doors only (ADR 0025 §3), in both layouts: an entity outside AppSpec.nav is a module's
   // sub-surface, reached through its module's bar button — never a nav sibling. An app lists every real front door.
   const rest = [];
@@ -1190,8 +1193,7 @@ function renderSide() {
     if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-door': k, 'data-wiki': `module:${k}`, 'data-title': pg.title, 'data-q': qPay({ k: 'module', id: k, t: pg.title }), onclick: () => { pg.show(); close(); } }, icoEl(k), navLbl(pg.title));
     const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-door': k, 'data-title': e.label, 'data-q': qPay({ k: 'module', id: k, t: e.label }), onclick: () => { S.review = false; selectEntity(k); close(); } }, icoEl(k), navLbl(e.label));
   };
-  main.forEach(k => side.append(nav(k)));
-  side.append(h('div', { class: 'sep' }));
+  if (barDoors) { main.forEach(k => side.append(nav(k))); side.append(h('div', { class: 'sep' })); }
   if (rest.length) { rest.forEach(k => side.append(nav(k))); side.append(h('div', { class: 'sep' })); }
   if (header) side.append(h('div', { class: 'grow' }));   // header bar: tools + menu sit at the right edge
   zwHook('side').forEach(el => side.append(el));
