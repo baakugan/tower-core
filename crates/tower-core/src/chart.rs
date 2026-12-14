@@ -18,8 +18,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-/// Row cap of the chart query (as the table query).
-const ROW_CAP: usize = 20_000;
+/// Row cap of the chart query: sized for sample tables (one row per 30 s is 86 400 rows a month); a capped
+/// chart keeps the newest rows, so a ranged chart loses its oldest end, never its present.
+const ROW_CAP: usize = 200_000;
 /// Row ids kept per cell for the drilldown.
 const IDS_CAP: usize = 200;
 /// Most X buckets emitted; a range of more buckets keeps only the buckets holding data.
@@ -448,7 +449,7 @@ pub fn chart(c: &Connection, e: &Entity, cfg: &ViewConfig, extra: Option<FilterN
         }
     }
     let sql = format!(
-        "SELECT t.id, {x_expr}, {}, {}, {end_expr} FROM {} t WHERE {} ORDER BY t.id LIMIT {}",
+        "SELECT t.id, {x_expr}, {}, {}, {end_expr} FROM {} t WHERE {} ORDER BY t.id DESC LIMIT {}",
         yf.map(|f| f.expr.as_str()).unwrap_or("NULL"),
         gf.map(|f| f.expr.as_str()).unwrap_or("NULL"),
         e.table,
@@ -461,6 +462,7 @@ pub fn chart(c: &Connection, e: &Entity, cfg: &ViewConfig, extra: Option<FilterN
         .collect::<rusqlite::Result<_>>()?;
     let mut truncated = rows.len() > ROW_CAP;
     rows.truncate(ROW_CAP);
+    rows.reverse(); // ascending ids again: the drilldown ids stay sorted
 
     // ── buckets ──
     let mut xs = Buckets::default();

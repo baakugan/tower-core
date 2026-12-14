@@ -7,7 +7,7 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const CH_TYPES = ['bar', 'hbar', 'line', 'donut', 'number'];
 const CH_HEIGHT = { s: 160, m: 260, l: 360, xl: 480 };
 const CH_PALETTE = ['blue', 'green', 'orange', 'purple', 'pink', 'red', 'yellow', 'brown', 'gray'];
-const CH_DATE_BY = ['hour', 'day', 'week', 'month', 'year', 'hour_of_day', 'weekday'];
+const CH_DATE_BY = ['minute', 'hour', 'day', 'week', 'month', 'year', 'hour_of_day', 'weekday'];
 const CH_RANGES = ['all', 'today', 'yesterday', 'last_24h', 'last_7d', 'last_30d', 'this_week', 'this_month', 'this_year'];
 const CH_NUMK = new Set(['number', 'money', 'auto_id']);
 /** A v1 chart config (an imported Notion definition has no `v` and stays a table). */
@@ -58,6 +58,7 @@ function chShort(x, c, V) {
   const l = chLabel(x, c, V);
   if (x.key == null) return l;
   switch (c.by) {
+    case 'minute': return l.slice(11, 16);
     case 'hour': return l.slice(11, 13);
     case 'day': case 'week': return `${l.slice(8, 10)}.${l.slice(5, 7)}.`;
     case 'month': return `${l.slice(5, 7)}/${l.slice(2, 4)}`;
