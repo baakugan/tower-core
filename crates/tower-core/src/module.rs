@@ -264,7 +264,10 @@ pub fn init_registry(mods: &[Arc<dyn Module>]) -> anyhow::Result<()> {
         anyhow::ensure!(ids.insert(m.id()), "duplicate module id {}", m.id());
         for e in m.entities() {
             anyhow::ensure!(all.iter().all(|x| x.key != e.key), "module {}: entity {} is already registered", m.id(), e.key);
-            all.push(e.clone());
+            // kernel record-keeping: every entity carries the read-only `edit_count` field (schema::edit_count_field)
+            let mut e = e.clone();
+            e.fields.push(crate::schema::edit_count_field());
+            all.push(e);
         }
     }
     crate::schema::init(all)?;

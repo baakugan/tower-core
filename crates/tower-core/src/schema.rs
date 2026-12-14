@@ -152,6 +152,17 @@ pub fn col(key: &'static str, label: &'static str, kind: Kind) -> Field {
     }
 }
 
+/// The kernel record-keeping field every entity carries (injected into each entity by
+/// `module::init_registry`, column ensured by `lib::ensure_edit_count`): how many times the row's
+/// fields were edited, incremented by `write::update_cells`. Read-only; x-ray = Alt-View only,
+/// still a normal field for queries, filters and MCP.
+pub fn edit_count_field() -> Field {
+    let mut f = col("edit_count", "Edits", Kind::Number);
+    f.editable = false;
+    f.xray = true;
+    f
+}
+
 /// Put a field into a collapsed detail-page section.
 pub fn grouped(group: &'static str, mut f: Field) -> Field {
     f.group = Some(group);

@@ -268,7 +268,10 @@ pub fn update_cells(tx: &Transaction, batch: i64, actor: &str, ekey: &str, id: i
             }
         }
     }
-    if changed { bump(tx, e, id) } else { Ok(cur) }
+    if changed {
+        tx.execute(&format!("UPDATE {} SET edit_count = edit_count + 1 WHERE id = ?", e.table), [id])?;
+        bump(tx, e, id)
+    } else { Ok(cur) }
 }
 
 pub fn update(c: &mut Connection, actor: &str, ekey: &str, id: i64, expected: Option<i64>, changes: &serde_json::Map<String, Value>) -> Result<(i64, i64)> {
@@ -1093,5 +1096,61 @@ mod add_rel_tests {
         set(&mut c, json!("0171 111")).unwrap();
         assert!(set(&mut c, json!(42)).is_err());
         assert_eq!(stored(&c).as_deref(), Some("0171 111"));
+    }
+}
+
+#[cfg(test)]
+mod edit_count_tests {
+    use super::*;
+
+    fn setup() -> Connection {
+        crate::test_support::init();
+        let c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        c
+    }
+    fn edits(c: &Connection, id: i64) -> i64 {
+        c.query_row("SELECT edit_count FROM things WHERE id = ?", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn column_exists_on_every_entity_table_and_migrate_is_idempotent() {
+        let mut c = setup();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM pragma_table_info('things') WHERE name = 'edit_count'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        crate::migrate(&c).unwrap(); // second run: no duplicate column, no error
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM pragma_table_info('things') WHERE name = 'edit_count'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn edit_count_counts_field_edits_only() {
+        let mut c = setup();
+        let mut v = serde_json::Map::new();
+        v.insert("name".into(), json!("T"));
+        let (id, _) = create(&mut c, "t", "things", &v).unwrap();
+        assert_eq!(edits(&c, id), 0, "a fresh row is not an edit");
+        let mut v = serde_json::Map::new();
+        v.insert("name".into(), json!("T2"));
+        update(&mut c, "t", "things", id, None, &v).unwrap();
+        assert_eq!(edits(&c, id), 1);
+        // no-op update (same value) does not count
+        update(&mut c, "t", "things", id, None, &v).unwrap();
+        assert_eq!(edits(&c, id), 1);
+        // the counter itself is read-only
+        let mut v = serde_json::Map::new();
+        v.insert("edit_count".into(), json!(99));
+        assert!(update(&mut c, "t", "things", id, None, &v).is_err());
+        assert_eq!(edits(&c, id), 1);
+    }
+
+    #[test]
+    fn every_entity_carries_the_read_only_xray_field() {
+        crate::test_support::init();
+        let e = crate::schema::registry().get("things").unwrap();
+        let f = e.field("edit_count").expect("edit_count field injected");
+        assert!(f.xray, "record-keeping field stays out of the default views");
+        assert!(!f.editable, "the counter is kernel-managed");
+        assert_eq!(f.col, Some("edit_count"));
     }
 }
