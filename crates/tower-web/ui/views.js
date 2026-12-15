@@ -69,8 +69,7 @@ function vsMain(p) {
   p.append(h('div', { class: 'vs-head' }, h('b', {}, t('view.settings'))));
   p.append(h('input', { class: 'inp vs-name', value: v.name, title: t('view.name_title'), onchange: async ev => {
     const name = ev.target.value.trim(); if (!name || name === v.name) return;
-    const r = await api(`/api/views/${v.id}`, { method: 'PUT', body: { name } }).catch(fail);
-    if (r) { v.name = name; renderTabs(); }
+    await renameView(v, name);
   } }));
   const item = (key, icon, label, val) => h('div', { class: 'vs-item', 'data-page': key, onclick: () => { vsPage = key; drawVS(p); } },
     h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label), h('span', { class: 'muted val' }, val ?? ''), h('span', { class: 'muted' }, '›'));
@@ -318,7 +317,8 @@ async function dupView(target) {
   const a = await askView(t('view.dup_title'), t('view.duplicate_copy', { name: v.name }), !!v.owner, t('view.duplicate')); if (!a) return;
   const live = cur && v.id === cur.id;
   const r = await api('/api/views', { body: { entity: S.entity, name: a.name, private: a.private, type: live ? S.vtype : v.type, config: live ? S.cfg : v.config } }).catch(fail);
-  if (!r) return; M = await api('/api/meta'); selectEntity(S.entity, r.id); toast(t('view.duplicated'));
+  if (!r) return; M = await api('/api/meta'); selectEntity(S.entity, r.id);
+  if (r.batch) pushUndo(r.batch, t('view.duplicated')); else toast(t('view.duplicated'));
 }
 function viewLink() { return `${location.origin}/#e=${S.entity}&v=${S.viewId}`; }
 function copyViewLink() {

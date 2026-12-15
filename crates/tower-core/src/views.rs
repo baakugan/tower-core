@@ -1,6 +1,6 @@
 //! Saved views: the only place that writes the `views` table (besides migrations and option renames in
 //! `write::rename_in_views`). Positions are dense per entity (0..n, migration 010); create / delete /
-//! reorder are audited under the pseudo-entity `_views` and reverted by `write::undo`. Config / name / type
+//! reorder / rename are audited under the pseudo-entity `_views` and reverted by `write::undo`. Config / type
 //! edits are not audited — the ⚙ panel saves them debounced on every click (UI state, not business data).
 //!
 //! Private views (ADR 0010): `owner = NULL` is shared, `owner = <user>` is visible to that user only. Every read
@@ -154,15 +154,23 @@ pub fn create(c: &mut Connection, actor: &str, entity: &str, name: &str, vtype: 
     Ok((id, batch))
 }
 
-/// Change name / type / config (any subset) of a view `user` may see. Not audited (see module doc).
-pub fn update(c: &mut Connection, user: &str, id: i64, name: Option<&str>, vtype: Option<&str>, config: Option<&Value>) -> Result<()> {
+/// Change name / type / config (any subset) of a view `user` may see. Config / type edits are not audited (see
+/// module doc); a rename is audited under `_views` and returns its batch so undo restores the old name.
+pub fn update(c: &mut Connection, user: &str, id: i64, name: Option<&str>, vtype: Option<&str>, config: Option<&Value>) -> Result<Option<i64>> {
     let tx = c.transaction()?;
-    check_owner(&tx, id, user)?;
+    let (entity, _) = check_owner(&tx, id, user)?;
+    let old_name: String = tx.query_row("SELECT name FROM views WHERE id = ?", [id], |r| r.get(0))?;
+    let mut batch = None;
     if let Some(n) = name.map(str::trim) {
         if n.is_empty() {
             bail!("name required");
         }
-        tx.execute("UPDATE views SET name = ? WHERE id = ?", params![n, id])?;
+        if n != old_name {
+            let b = new_batch(&tx, user, &format!("Ansicht „{n}“ umbenannt"))?;
+            audit_pub(&tx, b, user, VIEWS, id, "update", Some(&entity), &json!({"name": old_name}), &json!({"name": n}))?;
+            tx.execute("UPDATE views SET name = ? WHERE id = ?", params![n, id])?;
+            batch = Some(b);
+        }
     }
     if let Some(t) = vtype {
         tx.execute("UPDATE views SET type = ? WHERE id = ?", params![t, id])?;
@@ -172,7 +180,7 @@ pub fn update(c: &mut Connection, user: &str, id: i64, name: Option<&str>, vtype
     }
     tx.execute("UPDATE views SET version = version + 1, updated_at = ? WHERE id = ?", params![now(), id])?;
     tx.commit()?;
-    Ok(())
+    Ok(batch)
 }
 
 /// Delete a view `actor` may see (never an entity's last shared one). Audited with the full row, so undo
@@ -243,6 +251,15 @@ pub(crate) fn undo_entry(tx: &Transaction, batch: i64, actor: &str, id: i64, act
             seq.insert(at, nid);
             renumber(tx, &seq)?;
             audit_pub(tx, batch, actor, VIEWS, nid, "create", Some(entity), &Value::Null, old)?;
+            Ok(true)
+        }
+        "update" => {
+            // view rename: `old` / `new` carry {"name": …}
+            let Some(old_name) = old["name"].as_str() else { return Ok(false); };
+            if tx.execute("UPDATE views SET name = ?, version = version + 1, updated_at = ? WHERE id = ?", params![old_name, now(), id])? == 0 {
+                return Ok(false);
+            }
+            audit_pub(tx, batch, actor, VIEWS, id, "update", Some(entity), new, old)?;
             Ok(true)
         }
         "order" => {
@@ -330,7 +347,11 @@ mod tests {
         // nobody edits / deletes a foreign private view by id
         assert!(update(&mut c, "artur", p1, Some("x"), None, None).unwrap_err().to_string().contains("not found"));
         assert!(delete(&mut c, "artur", p1).is_err());
-        update(&mut c, "philip", p1, Some("P1b"), None, None).unwrap();
+        let rb = update(&mut c, "philip", p1, Some("P1b"), None, None).unwrap().unwrap();
+        assert_eq!(mine(&c, "things", "philip"), ["P1b:0", "P2:1"]);
+        undo(&mut c, "philip", rb).unwrap();
+        assert_eq!(mine(&c, "things", "philip"), ["P1:0", "P2:1"]);
+        let _ = update(&mut c, "philip", p1, Some("P1b"), None, None).unwrap();
 
         // reorder: both own scopes at once, artur's id ignored, no cross-scope move
         let ob = reorder(&mut c, "philip", "things", &[p2, s2, a1, p1, s1]).unwrap();
