@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "tower-auth"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1360,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "tower-core"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "anyhow",
  "axum",
@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "tower-files"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1413,7 +1413,7 @@ checksum = "121c2a6cda46980bb0fcd1647ffaf6cd3fc79a013de288782836f6df9c48780e"
 
 [[package]]
 name = "tower-mcp"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "tower-queue"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "axum",
  "rusqlite",
@@ -1442,7 +1442,7 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tower-web"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "anyhow",
  "axum",

@@ -1276,6 +1276,7 @@ function renderCorner() {
       const b = h('button', { class: 'cbtn', type: 'button', 'data-tool': x.id, title: x.title || null, 'aria-label': x.title || x.id, ...(x.attrs || {}) }, x.key ? icoEl(x.key, undefined, 'cic') : h('span', { class: 'cic' }, x.icon), x.badge?.el || null);
       b.addEventListener('click', e => { e.stopPropagation(); x.onClick?.(b, e); });
       if (x.onHover) {   // hover popover: open on enter; a grace closes it once the pointer leaves button AND popover
+        b.dataset.hoverpop = '1';   // the click-swallow below must not eat this button's click (it navigates, not toggles)
         let ht = null;
         b.addEventListener('mouseenter', () => { clearTimeout(ht); x.onHover(b); });
         b.addEventListener('mouseleave', () => {
@@ -2170,9 +2171,10 @@ let openEditor = null;
 // A multi-select editor sets openEditor._commit: closing it any way but „Leeren“ saves the picked set (0.10.41).
 function closeEditor() { const c = openEditor?._commit; openEditor?.remove(); openEditor = null; c?.(); }
 document.addEventListener('mousedown', e => { if (justDragged()) return; if (openEditor && !openEditor.contains(e.target)) closeEditor(); popToggle = null; if (openPop && !openPop.dataset.sticky && !openPop.contains(e.target) && !e.target.closest('.pop,.cell-editor')) { if (openPop._anchor?.contains(e.target)) popToggle = openPop._anchor; closePop(); } });
-// A press on the button that opened the open popover closes it; swallow the click that follows so the button doesn't reopen it.
+// A press on the button that opened the open popover closes it; swallow the click that follows so the button doesn't
+// reopen it — except for hover-popped tools (data-hoverpop): their click is their own action, not a toggle.
 let popToggle = null;
-document.addEventListener('click', e => { if (popToggle?.contains(e.target)) { e.stopPropagation(); e.preventDefault(); } popToggle = null; }, true);
+document.addEventListener('click', e => { if (popToggle?.contains(e.target) && !popToggle.matches('[data-hoverpop]')) { e.stopPropagation(); e.preventDefault(); } popToggle = null; }, true);
 
 /** Generic value editor anchored at an element. commit(value) is called with the new value. */
 function editor(anchor, ek, f, cur, commit, row) {
