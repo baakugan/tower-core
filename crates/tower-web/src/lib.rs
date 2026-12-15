@@ -1509,6 +1509,16 @@ mod pipette_exposure {
     }
 
     #[test]
+    fn module_slots_gate_pages_not_entities() {
+        // ADR 0052: entity doors in the quickbar are `kind: module` with an entity key (Cases, Products, …), not a
+        // page id — the hidden-module guard must pass entity doors through to ENT (meta.entities) and gate pages only.
+        assert!(
+            QUICKBAR_JS.contains("if (s.kind === 'module' && !ENT(s.id) && !pageOk(s.id)) return null;"),
+            "quickbar resolve() lets entity doors through and refuses only hidden module page slots"
+        );
+    }
+
+    #[test]
     fn the_hold_guard_is_public_api() {
         // quickbar-contract: a module that re-renders on a timer must be able to ask whether the pipette is holding
         // (a repaint would wipe the stamps off the elements under the cursor). `zw.q.held` is that API — queue.js
