@@ -173,7 +173,7 @@
   function resolve(s) {
     if (s.kind === 'view') { const r = slotTarget(s); return r && { icon: r.icon, title: r.title, go: r.go }; }
     if (s.kind === 'record') { const r = slotTarget(s); return r && { key: r.key, title: r.title, go: r.go }; }
-    if (s.kind === 'module' && !pageOk(s.id)) return null;   // ADR 0052: a hidden module's slot is not a live door
+    if (s.kind === 'module' && !ENT(s.id) && !pageOk(s.id)) return null;   // ADR 0052: a hidden module's page slot is not a live door (entity doors follow meta.entities)
     if (s.kind === 'module' || s.kind === 'link') { const r = slotTarget(s); return r && { icon: r.icon, key: r.key, title: r.title, go: r.go }; }   // one resolver with Start and the sidebar (app.js)
     if (s.kind === 'action') {
       const [m, a] = String(s.id).split('.');
