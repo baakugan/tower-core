@@ -135,8 +135,11 @@ const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[n
 /** Corner panel (ADR 0030) — fixed top-right, base window only, desktop only, on when /api/meta.app.corner
  *  (`zw.corner.on()` = shown right now). Two module hooks:
  *  `cornerGauges()` → elements built with `zw.corner.gauge({id, label, title})`, and `cornerTools()` →
- *  `[{id, order, icon | key, title, onClick(anchorEl), badge?, attrs?}]` (`badge` = a `zw.corner.badge()` handle;
- *  `key` = the door the tool opens — the tool wears that door's icon through icoEl instead of its own `icon`).
+ *  `[{id, order, icon | key, title, onClick(anchorEl), onHover?(anchorEl), badge?, attrs?}]` (`badge` = a
+ *  `zw.corner.badge()` handle; `key` = the door the tool opens — the tool wears that door's icon through icoEl
+ *  instead of its own `icon`). `onHover` = a popover the tool opens when the pointer enters its button (the module
+ *  builds it, e.g. via `pop()`); the kernel closes it after a short grace once the pointer leaves both the button
+ *  and that popover, so the pointer can travel into it. `onClick` still fires on click.
  *  A module builds its handles ONCE, keeps them and calls `set()` from its own poll; the kernel only places them. */
 zw.corner = {
   /** One status bar (label left, value, thin bar on the right). `set({value, max, text, tint, tip})`: value/max → fill
@@ -1272,6 +1275,16 @@ function renderCorner() {
     ct.replaceChildren(...tools.map(x => {
       const b = h('button', { class: 'cbtn', type: 'button', 'data-tool': x.id, title: x.title || null, 'aria-label': x.title || x.id, ...(x.attrs || {}) }, x.key ? icoEl(x.key, undefined, 'cic') : h('span', { class: 'cic' }, x.icon), x.badge?.el || null);
       b.addEventListener('click', e => { e.stopPropagation(); x.onClick?.(b, e); });
+      if (x.onHover) {   // hover popover: open on enter; a grace closes it once the pointer leaves button AND popover
+        let ht = null;
+        b.addEventListener('mouseenter', () => { clearTimeout(ht); x.onHover(b); });
+        b.addEventListener('mouseleave', () => {
+          clearTimeout(ht);
+          ht = setTimeout(() => { if (openPop?._anchor === b) closePop(); }, 250);
+          const p = openPop;
+          if (p?._anchor === b) p.addEventListener('mouseenter', () => clearTimeout(ht), { once: true });
+        });
+      }
       b._door = x.key;   // cornerIcons() repaints the door icon in place (the buttons are built once)
       return b;
     }));
