@@ -10,7 +10,8 @@
 //!   cannot break them. Several markers may stand on consecutive lines.
 //! - `adr:<nnnn>` → `decisions/<nnnn>-*.md` and `decisions/archive/<nnnn>-*.md` (whole file).
 //! - `term:<slug>` → one row of `glossary.md` (slug of the bold term, see [`slug`]).
-//! - `guide:<slug>` → `guides/<nn>-<slug>.md` (frontmatter `title:`, `verified:`), ordered by `<nn>`.
+//! - `guide:<slug>` → `guides/<nn>-<slug>.md` (frontmatter `title:`, `verified:`, optional `group:`), ordered by `<nn>`.
+//!   Extra guide directories (app hook, learning guides) use the same format and join the same `guides` list.
 //!
 //! Guide markup (rendered by [`render`]): `[[wiki:<key>]]` / `[[wiki:<key>|Text]]` = inline slot to a page,
 //! `[[open:<app address>]]` = „Ausprobieren“ button (opened through `openIn()`), `> [!tip]` = tip box (GFM
@@ -48,6 +49,7 @@ pub struct Guide {
     pub n: u32,
     pub title: String,
     pub verified: String,
+    pub group: String,
     pub file: String,
     pub md: String,
 }
@@ -287,6 +289,53 @@ fn md_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn load_guides_dir(dir: &Path, lang: crate::wiki_i18n::Lang, file_of: &dyn Fn(&Path) -> String) -> Vec<Guide> {
+    let mut paths: Vec<PathBuf> = vec![];
+    if lang == crate::wiki_i18n::Lang::De
+        && let Ok(rd) = std::fs::read_dir(dir.join("de"))
+    {
+        paths.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_file()));
+    }
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for p in rd.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
+            if !paths.iter().any(|q| q.file_name() == p.file_name()) {
+                paths.push(p);
+            }
+        }
+    }
+    let mut g = vec![];
+    for p in paths {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let Some(stem) = name.strip_suffix(".md") else { continue };
+        let Some((nn, s)) = stem.split_once('-') else { continue };
+        let Ok(n) = nn.parse::<u32>() else { continue };
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        let (fm, body) = strip_frontmatter(&text);
+        let mut title = fm.get("title").cloned().unwrap_or_default();
+        let mut lines: Vec<&str> = body.lines().collect();
+        if let Some(pos) = lines.iter().position(|l| heading_level(l) == Some(1)) {
+            if title.is_empty() {
+                title = lines[pos].trim_start_matches('#').trim().to_string();
+            }
+            lines.remove(pos);
+        }
+        if title.is_empty() {
+            title = s.to_string();
+        }
+        g.push(Guide {
+            slug: s.to_string(),
+            n,
+            title,
+            verified: fm.get("verified").cloned().unwrap_or_default(),
+            group: fm.get("group").cloned().unwrap_or_default(),
+            file: file_of(&p),
+            md: lines.join("\n").trim().to_string(),
+        });
+    }
+    g.sort_by_key(|x| x.n);
+    g
+}
+
 impl Docs {
     pub fn empty() -> Docs {
         Docs::default()
@@ -355,45 +404,23 @@ impl Docs {
         }
         d.adrs.sort_by(|a, b| a.num.cmp(&b.num));
         // guides
-        let mut g: Vec<Guide> = vec![];
-        let mut paths: Vec<PathBuf> = vec![];
-        if lang == crate::wiki_i18n::Lang::De
-            && let Ok(rd) = std::fs::read_dir(root.join("guides/de"))
-        {
-            paths.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_file()));
-        }
-        if let Ok(rd) = std::fs::read_dir(root.join("guides")) {
-            for p in rd.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
-                if !paths.iter().any(|q| q.file_name() == p.file_name()) {
-                    paths.push(p);
-                }
-            }
-        }
-        {
-            for p in paths {
-                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-                let Some(stem) = name.strip_suffix(".md") else { continue };
-                let Some((nn, s)) = stem.split_once('-') else { continue };
-                let Ok(n) = nn.parse::<u32>() else { continue };
-                let Ok(text) = std::fs::read_to_string(&p) else { continue };
-                let (fm, body) = strip_frontmatter(&text);
-                let mut title = fm.get("title").cloned().unwrap_or_default();
-                let mut lines: Vec<&str> = body.lines().collect();
-                if let Some(pos) = lines.iter().position(|l| heading_level(l) == Some(1)) {
-                    if title.is_empty() {
-                        title = lines[pos].trim_start_matches('#').trim().to_string();
-                    }
-                    lines.remove(pos);
-                }
-                if title.is_empty() {
-                    title = s.to_string();
-                }
-                g.push(Guide { slug: s.to_string(), n, title, verified: fm.get("verified").cloned().unwrap_or_default(), file: rel(&p), md: lines.join("\n").trim().to_string() });
-            }
-        }
-        g.sort_by_key(|x| x.n);
-        d.guides = g;
+        d.guides = load_guides_dir(&root.join("guides"), lang, &rel);
         d
+    }
+
+    /// Add guides from another directory (same `NN-slug.md` format, frontmatter `title`, `verified`, `group`);
+    /// German `de/` files override files of the same name. They lead the guide index; slugs already present in
+    /// the docs are skipped.
+    pub fn extend_guides(&mut self, dir: &Path, lang: crate::wiki_i18n::Lang) {
+        let extra = load_guides_dir(dir, lang, &|p| p.to_string_lossy().to_string());
+        let mut lead: Vec<Guide> = vec![];
+        for g in extra {
+            if !self.guides.iter().any(|x| x.slug == g.slug) && !lead.iter().any(|x| x.slug == g.slug) {
+                lead.push(g);
+            }
+        }
+        lead.append(&mut self.guides);
+        self.guides = lead;
     }
 
     pub fn adr(&self, num: &str) -> Option<&Adr> {
@@ -708,7 +735,7 @@ mod tests {
         std::fs::write(dir.join("platform/architecture.md"), "# A\n<!-- wiki:platform:sse -->\n<!-- wiki:platform:events -->\n## SSE\nRows.\n## Other\n").unwrap();
         std::fs::write(dir.join("decisions/archive/0008-xray.md"), "# ADR 0008 — Alt-View\n\nStatus: accepted\n\nBody\n").unwrap();
         std::fs::write(dir.join("glossary.md"), "## UI\n\n| Term | Meaning |\n|---|---|\n| **Alt-View / xray** | The layer (ADR 0008). |\n| **`@entity:id` token** | Ref. |\n").unwrap();
-        std::fs::write(dir.join("guides/02-zwei.md"), "---\ntitle: Zwei\nverified: 0.11.0\n---\n# Zwei\n\n## Schritt A\nSiehe [[wiki:entity:products]] und [[open:start]].\n").unwrap();
+        std::fs::write(dir.join("guides/02-zwei.md"), "---\ntitle: Zwei\nverified: 0.11.0\ngroup: Basics\n---\n# Zwei\n\n## Schritt A\nSiehe [[wiki:entity:products]] und [[open:start]].\n").unwrap();
         std::fs::write(dir.join("guides/01-eins.md"), "# Eins\ntext\n").unwrap();
         let d = Docs::load(&dir);
         assert_eq!(d.prose_of("module:lab")[0].1, "Paints.");
@@ -724,10 +751,22 @@ mod tests {
         assert!(d.term("entity-id-token").is_some());
         assert_eq!(d.guides.iter().map(|g| g.slug.as_str()).collect::<Vec<_>>(), ["eins", "zwei"]);
         assert_eq!(d.guide("zwei").unwrap().verified, "0.11.0");
+        assert_eq!(d.guide("zwei").unwrap().group, "Basics");
+        assert_eq!(d.guide("eins").unwrap().group, "");
         let l = d.guide_links();
         assert_eq!(l[0], GuideLink { guide: "zwei".into(), step: "Schritt A".into(), kind: "wiki", target: "entity:products".into() });
         assert_eq!(l[1].kind, "open");
         assert!(Docs::load(&dir.join("nope")).root.is_none());
+        // extra guide dirs join the same list; duplicate slugs do not overwrite a docs guide
+        let extra = dir.join("learn/guides");
+        std::fs::create_dir_all(&extra).unwrap();
+        std::fs::write(extra.join("07-basics.md"), "---\ntitle: Basics one\ngroup: Basics\n---\nBody\n").unwrap();
+        std::fs::write(extra.join("01-eins.md"), "---\ntitle: Shadow\n---\nShadow body\n").unwrap();
+        let mut d = Docs::load(&dir);
+        d.extend_guides(&extra, crate::wiki_i18n::Lang::En);
+        assert_eq!(d.guides.iter().map(|g| g.slug.as_str()).collect::<Vec<_>>(), ["basics", "eins", "zwei"]);
+        assert_eq!(d.guide("basics").unwrap().group, "Basics");
+        assert_eq!(d.guide("eins").unwrap().title, "Eins");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

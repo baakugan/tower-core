@@ -76,6 +76,8 @@ pub fn fill(t: &str, args: &[&dyn std::fmt::Display]) -> String {
 const DE: &[(&str, &str)] = &[
     // categories / subgroups
     ("Guides", "Anleitungen"),
+    ("General", "Allgemein"),
+    ("Group", "Gruppe"),
     ("Data", "Daten"),
     ("Fields", "Felder"),
     ("Actions & jobs", "Aktionen & Jobs"),
