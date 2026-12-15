@@ -266,7 +266,7 @@ const I18N = {
     'detail.mode_center': 'Vorschau mittig',
     'detail.mode_full': 'Ganze Seite',
     'detail.mode_side': 'Seitenvorschau rechts',
-    'doc.remove_q': '„{name}“ entfernen?',
+    'doc.remove_q': '„{name}“ entfernen?', 'doc.removed': 'Dokument entfernt',
     'doc.remove_title': 'Dokument entfernen',
     'doc.reorder_hint': 'auf ein anderes Dokument ziehen = Reihenfolge ändern',
     'doc.reordered': 'Dokumentreihenfolge geändert',
@@ -419,6 +419,7 @@ const I18N = {
     'color.rule_n': 'Regel {n}', 'color.delete_rule': 'Regel löschen', 'color.add': '+ Farbregel',
     'views.hint': 'Ziehen oder ↑/↓ ändert die Reihenfolge der Tabs. Klick öffnet die Ansicht.',
     'views.new': '+ Neue Ansicht', 'view.duplicate_copy': '{name} (Kopie)', 'view.duplicated': 'Ansicht dupliziert',
+    'view.created': 'Ansicht „{name}“ angelegt', 'view.renamed': 'Ansicht „{name}“ umbenannt',
     'view.link_prompt': 'Link zur Ansicht:', 'view.link_copied': 'Link zur Ansicht kopiert',
     'view.delete_confirm': 'Ansicht „{name}“ löschen?', 'view.deleted': 'Ansicht „{name}“ gelöscht',
     // Image Lab tool labels (shared mod-lab module)
@@ -646,7 +647,7 @@ const I18N = {
     'detail.mode_center': 'Centered preview',
     'detail.mode_full': 'Full page',
     'detail.mode_side': 'Side preview',
-    'doc.remove_q': 'Remove “{name}”?',
+    'doc.remove_q': 'Remove “{name}”?', 'doc.removed': 'Document removed',
     'doc.remove_title': 'Remove document',
     'doc.reorder_hint': 'drag onto another document = change the sequence',
     'doc.reordered': 'Document sequence changed',
@@ -797,6 +798,7 @@ const I18N = {
     'color.rule_n': 'Rule {n}', 'color.delete_rule': 'Delete rule', 'color.add': '+ Color rule',
     'views.hint': 'Drag or ↑/↓ changes the sequence of the tabs. Click opens the view.',
     'views.new': '+ New view', 'view.duplicate_copy': '{name} (copy)', 'view.duplicated': 'View duplicated',
+    'view.created': 'View “{name}” created', 'view.renamed': 'View “{name}” renamed',
     'view.link_prompt': 'Link to view:', 'view.link_copied': 'Link to view copied',
     'view.delete_confirm': 'Delete view “{name}”?', 'view.deleted': 'View “{name}” deleted',
     // Image Lab tool labels (shared mod-lab module)

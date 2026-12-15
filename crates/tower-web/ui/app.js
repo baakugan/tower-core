@@ -1456,6 +1456,14 @@ function labelDrag(el, onStart) {
     onStart(e);
   });
 }
+/** Rename one view; the server audits a real rename and returns a batch for Cmd+Z. */
+async function renameView(v, name) {
+  const r = await api(`/api/views/${v.id}`, { method: 'PUT', body: { name } }).catch(fail);
+  if (!r) return false;
+  v.name = name; renderTabs();
+  if (r.batch) pushUndo(r.batch, t('view.renamed', { name }));
+  return true;
+}
 /** Send the entity's full view order (ids) in one call; the SSE 'views' event redraws every open tab. */
 async function orderViews(ids) {
   const vs = viewsOf(S.entity);
@@ -1549,6 +1557,7 @@ async function newView() {
   const a = await askView(t('view.new'), t('view.new')); if (!a) return;
   const r = await api('/api/views', { body: { entity: S.entity, name: a.name, private: a.private, type: S.vtype, config: S.cfg } }).catch(fail);
   if (!r) return;
+  if (r.batch) pushUndo(r.batch, t('view.created', { name: a.name }));
   M = await api('/api/meta'); selectEntity(S.entity, r.id);
 }
 /** Double-click or right-click on a view tab (or a row of the „weitere“ list): rename, duplicate, or delete
@@ -1561,8 +1570,7 @@ function editView(v) {
   const save = async () => {
     const name = inp.value.trim(); if (!name) return;
     done(); if (name === v.name) return;
-    const r = await api(`/api/views/${v.id}`, { method: 'PUT', body: { name } }).catch(fail); if (!r) return;
-    v.name = name; renderTabs();
+    await renameView(v, name);
   };
   const canDel = v.owner || sharedCount(S.entity) > 1;
   const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
@@ -3032,7 +3040,10 @@ function docsSection(ek, id, d) {
       h('div', { class: 'dn' }, doc.name),
       d.deleted_at ? null : h('button', { class: 'btn sm danger dx', title: t('doc.remove_title'), onclick: async ev => {
         ev.preventDefault(); ev.stopPropagation();
-        if (await ask(t('doc.remove_q', { name: doc.name }), t('ms.remove'))) api(`/api/docs/${doc.id}/delete`, { body: {} }).then(() => openDetail(ek, id, true)).catch(fail);
+        if (await ask(t('doc.remove_q', { name: doc.name }), t('ms.remove'))) {
+          const r = await api(`/api/docs/${doc.id}/delete`, { body: {} }).catch(fail);
+          if (r) { pushUndo(r.batch, t('doc.removed')); openDetail(ek, id, true); load(true); }
+        }
       } }, '✕')));
   });
   const pick = h('input', { type: 'file', multiple: true, hidden: true, accept: DOC_ACCEPT });
@@ -3052,7 +3063,12 @@ async function uploadDocs(ek, id, files) {
   const fd = new FormData(); files.forEach(f => fd.append('file', f, f.name || t('doc.default_name')));
   toast(t('docs.uploading', { n: files.length }));
   const r = await api(`/api/docs/${ek}/${id}`, { body: fd }).catch(fail);
-  if (r) { toast(t('docs.added', { n: r.added.length })); openDetail(ek, id, true); }
+  if (!r) return;
+  const bs = r.batches || [];
+  if (bs.length === 1) pushUndo(bs[0], t('docs.added', { n: r.added.length }));
+  else if (bs.length) pushUndo(async () => { for (const b of [...bs].reverse()) await api('/api/undo', { body: { batch: b } }); }, t('docs.added', { n: r.added.length }));
+  else toast(t('docs.added', { n: r.added.length }));
+  openDetail(ek, id, true); load(true);
 }
 async function upload(ek, id, files) {
   files = [...files].filter(f => f.size); if (!files.length) return;

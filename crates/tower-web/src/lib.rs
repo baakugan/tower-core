@@ -576,9 +576,9 @@ async fn create_view(State(st): S, axum::Extension(u): axum::Extension<User>, Js
 
 async fn update_view(State(st): S, axum::Extension(u): axum::Extension<User>, Path(id): Path<i64>, Json(v): Json<ViewIn>) -> R<Json<Value>> {
     let cfg = v.config.map(|c| serde_json::to_value(c)).transpose().map_err(|e| bad(&e.to_string()))?;
-    st.db.write(|c| tower_core::views::update(c, &u.name, id, v.name.as_deref(), v.vtype.as_deref(), cfg.as_ref()))?;
+    let batch = st.db.write(|c| tower_core::views::update(c, &u.name, id, v.name.as_deref(), v.vtype.as_deref(), cfg.as_ref()))?;
     views_changed(&st);
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(json!({"ok": true, "batch": batch})))
 }
 
 async fn delete_view(State(st): S, axum::Extension(u): axum::Extension<User>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -1056,6 +1056,7 @@ async fn doc_upload(State(st): S, axum::Extension(u): axum::Extension<User>, Pat
         return Err(ApiError(StatusCode::NOT_FOUND, "not found".into()));
     }
     let mut added = Vec::new();
+    let mut batches = Vec::new();
     while let Some(field) = mp.next_field().await.map_err(|e| bad(&e.to_string()))? {
         let fname = field.file_name().map(String::from);
         let bytes = field.bytes().await.map_err(|e| bad(&e.to_string()))?;
@@ -1063,7 +1064,7 @@ async fn doc_upload(State(st): S, axum::Extension(u): axum::Extension<User>, Pat
             continue;
         }
         let (store, db, actor, ekey) = (st.store.clone(), st.db.clone(), u.name.clone(), entity.clone());
-        let name = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+        let (name, batch) = tokio::task::spawn_blocking(move || -> anyhow::Result<(String, i64)> {
             db.write(|c| {
                 let s = store.put_document(c, &bytes, fname.as_deref())?;
                 let name = clean_name(fname.as_deref(), &s.ext);
@@ -1071,37 +1072,31 @@ async fn doc_upload(State(st): S, axum::Extension(u): axum::Extension<User>, Pat
                 let batch = write::new_batch(&tx, &actor, &format!("document {ekey} #{id}"))?;
                 write::add_document(&tx, batch, &actor, &ekey, id, s.id, &name)?;
                 tx.commit()?;
-                Ok(name)
+                Ok((name, batch))
             })
         })
         .await
         .map_err(|e| anyhow!("{e}"))??;
         added.push(name);
+        batches.push(batch);
     }
     emit(&st, &entity, &[id], &u.name, None);
-    Ok(Json(json!({"added": added})))
+    Ok(Json(json!({"added": added, "batches": batches})))
 }
 
 async fn doc_delete(State(st): S, axum::Extension(u): axum::Extension<User>, Path(doc): Path<i64>) -> R<Json<Value>> {
     let (ek0, _) = st.db.read(|c| write::document_owner(c, doc))?;
     gate_entity(&st, &u.name, &ek0)?;
-    let (entity, rid) = st.db.write(|c| {
+    let (entity, rid, batch) = st.db.write(|c| {
         let tx = c.transaction()?;
-        let (entity, rid, name): (String, i64, String) =
-            tx.query_row("SELECT entity, row_id, name FROM documents WHERE id = ? AND deleted_at IS NULL", [doc], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        let table = registry().get(&entity).ok_or_else(|| anyhow!("unknown entity"))?.table;
+        let (entity, rid) = write::document_owner(&tx, doc)?;
         let batch = write::new_batch(&tx, &u.name, &format!("document delete {entity} #{rid}"))?;
-        tx.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", params![now(), doc])?;
-        tx.execute(
-            "INSERT INTO audit_log (batch_id, ts, actor, entity, row_id, action, field, old, new) VALUES (?,?,?,?,?,'document','_documents',?,'\"delete\"')",
-            params![batch, now(), u.name, entity, rid, json!(name).to_string()],
-        )?;
-        tx.execute(&format!("UPDATE {table} SET version = version + 1, updated_at = ? WHERE id = ?"), params![now(), rid])?;
+        write::trash_document(&tx, batch, &u.name, doc)?;
         tx.commit()?;
-        Ok((entity, rid))
+        Ok((entity, rid, batch))
     })?;
-    emit(&st, &entity, &[rid], &u.name, None);
-    Ok(Json(json!({"ok": true})))
+    emit(&st, &entity, &[rid], &u.name, Some(batch));
+    Ok(Json(json!({"ok": true, "batch": batch})))
 }
 
 /// `/d/{id}/{name}` — the document under its own file name (the name in the URL is cosmetic: tab title and
