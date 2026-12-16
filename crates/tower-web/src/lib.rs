@@ -1403,8 +1403,8 @@ mod xray_fields {
             ("detail value", "${relRow ? 'relrow' : ''}${XRF(f)}`, 'data-f': f.key"),
             ("table header", "${i < frozenN ? 'frozen' : ''}${XRF(f)}`, draggable"),
             ("table cell", "${wrapCol(f) ? 'w' : ''}${XRF(f)}`"),
-            ("gallery card line", "class: 'pv' + ed + XRF(f)"),
-            ("list line", "class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}${XRF(f)}`"),
+            ("gallery card line", "class: 'pv' + ed + (f.kind === 'auto_id' ? ' cpn' : '') + XRF(f)"),
+            ("list line", "class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}${f.kind === 'auto_id' ? ' cpn' : ''}${XRF(f)}`"),
             ("column picker", "class: 'colrow' + XRF(f)"),
         ] {
             assert!(APP_JS.contains(needle), "{surface}: xray field not hidden outside the Alt-View");
