@@ -604,7 +604,7 @@ function openIn(href, target = 'here', title = '', opt = {}) {
   if (addr) { const u = new URL(location.href); u.hash = href.slice(1) + ws + '&wt=new'; window.open(u.href, '_blank', feat); }
   else window.open(abs.href, '_blank', feat);
 }
-const WIN_SIZE = [860, 560];   // record / page / wiki window default (ADR 0045 §7: 780×560 of ADR 0033 §5, ~10 % wider)
+const WIN_SIZE = [1032, 672];   // record / page / wiki window default (ADR 0055: 860×560 of ADR 0045 §7, +20 %)
 /** The page/entity a utility window is bound to: '<page id>' / 'e=<entity>' / 'doc=<id>' (a record address stays). */
 function winKey(h) {
   const q = new URLSearchParams((h || '').replace(/^#/, '')), pg = pageOf(h);
