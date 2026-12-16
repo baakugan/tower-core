@@ -237,8 +237,12 @@ function wikiGrid() {
     $$('.wk-tab', WK.el).forEach(b => b.classList.remove('on'));
     return;
   }
-  if (WK.cat === 'guides') {   // Anleitungen: a numbered list, read top to bottom (ADR 0014 §3a)
-    g.append(h('ol', { class: 'wk-guides' }, list.map(e => h('li', {}, h('button', { class: `wk-slot wk-guide ${WK.page?.key === e.key ? 'on' : ''}`, type: 'button', 'data-wiki': e.key, 'data-href': wikiAddr(e.key), 'data-title': `Wiki: ${e.name}`, title: e.key }, h('span', { class: 'wk-nm' }, e.name))))));
+  if (WK.cat === 'guides') {   // Anleitungen: grouped lists (frontmatter group), read top to bottom (ADR 0014 §3a)
+    const groups = new Map();
+    for (const e of list) { if (!groups.has(e.subgroup)) groups.set(e.subgroup, []); groups.get(e.subgroup).push(e); }
+    for (const [sg, es] of groups) g.append(h('div', { class: 'wk-row' }, h('div', { class: 'wk-sg' }, sg),
+      h('ol', { class: 'wk-guides' }, es.map(e => h('li', {}, h('button', { class: `wk-slot wk-guide ${WK.page?.key === e.key ? 'on' : ''}`, type: 'button', 'data-wiki': e.key, 'data-href': wikiAddr(e.key), 'data-title': `Wiki: ${e.name}`, title: e.key }, h('span', { class: 'wk-nm' }, e.name)))))));
+    if (!list.length) g.append(h('div', { class: 'muted pad' }, WT_('Comes with the next stage.')));
     return;
   }
   const groups = new Map();

@@ -21,6 +21,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -89,6 +90,11 @@ impl Layout {
 
 /// The app's domain extras inside the generic routes. Every method has a no-op default.
 pub trait AppHooks: Send + Sync {
+    /// Directory of extra `NN-slug.md` wiki guides (same format as `<DOC>/guides`, with frontmatter `group`),
+    /// read per request alongside the app docs. `None` = docs guides only.
+    fn wiki_guides(&self) -> Option<PathBuf> {
+        None
+    }
     /// Extra keys of `/api/meta` (e.g. counters the app's own pages show).
     fn meta(&self, _c: &rusqlite::Connection, _user: &str, _out: &mut Map<String, Value>) -> anyhow::Result<()> {
         Ok(())
@@ -907,10 +913,14 @@ struct TextQ {
 /// `lang` = `?lang=de|en` (the client sends its `wiki_lang` pref; absent = English).
 fn wiki_of(st: &AppState, user: &str, lang: Option<&str>) -> tower_core::wiki::Wiki {
     let lang = tower_core::wiki_i18n::Lang::parse(lang);
-    // prose is read per request from <prefix>_DOC (a doc edit shows without a deploy; no docs = facts only)
+    // prose is read per request from <prefix>_DOC (a doc edit shows without a deploy; no docs = facts only);
+    // the app hook may add a second, live-read guide directory (e.g. learning guides)
+    let mut docs = tower_core::wiki_docs::Docs::load_lang(&tower_core::wiki_docs::default_root(), lang);
+    if let Some(dir) = st.hooks.wiki_guides() {
+        docs.extend_guides(&dir, lang);
+    }
     let w = st.db.read(|c| Ok(tower_core::wiki::Wiki::new(&st.modules, &st.wiki_tools, c, user))).expect("wiki read");
-    w.with_docs(tower_core::wiki_docs::Docs::load_lang(&tower_core::wiki_docs::default_root(), lang))
-        .with_lang(lang)
+    w.with_docs(docs).with_lang(lang)
 }
 
 #[derive(Deserialize)]

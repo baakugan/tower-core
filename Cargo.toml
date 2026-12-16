@@ -4,7 +4,7 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.9.15"
+version = "0.9.16"
 
 # Only what the kernel crates use. Consumers depend on these crates by path on this master checkout
 # (`{ path = "../tower-core/crates/<crate>" }`, ADR 0036); tags are version markers only.

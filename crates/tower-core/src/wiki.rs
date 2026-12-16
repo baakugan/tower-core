@@ -472,8 +472,16 @@ impl Wiki {
         for (_, s) in &self.sources {
             v.extend(s.entries(self));
         }
-        // guides lead the index (first tab), in their numbered order
-        let mut g: Vec<IndexEntry> = self.docs.guides.iter().map(|x| e(format!("guide:{}", x.slug), x.title.clone(), "📘", "guides", tr(self.lang, "Guides").into())).collect();
+        // guides lead the index (first tab), in their numbered order, grouped by their frontmatter `group`
+        let mut g: Vec<IndexEntry> = self
+            .docs
+            .guides
+            .iter()
+            .map(|x| {
+                let group = if x.group.is_empty() { tr(self.lang, "General").to_string() } else { x.group.clone() };
+                e(format!("guide:{}", x.slug), x.title.clone(), "📘", "guides", group)
+            })
+            .collect();
         g.append(&mut v);
         g
     }
@@ -1431,7 +1439,12 @@ impl Wiki {
     }
 
     fn guide_page(&self, g: &wiki_docs::Guide) -> Value {
-        let mut stats = vec![stat(tr(self.lang, "Guide"), fill(tr(self.lang, "{0} of {1}"), &[&g.n, &self.docs.guides.len()]))];
+        let peers: Vec<&wiki_docs::Guide> = self.docs.guides.iter().filter(|x| x.group == g.group).collect();
+        let pos = peers.iter().position(|x| x.slug == g.slug).unwrap_or(0);
+        let mut stats = vec![stat(tr(self.lang, "Guide"), fill(tr(self.lang, "{0} of {1}"), &[&(pos + 1), &peers.len()]))];
+        if !g.group.is_empty() {
+            stats.push(stat(tr(self.lang, "Group"), g.group.clone()));
+        }
         if !g.verified.is_empty() {
             stats.push(stat(tr(self.lang, "Verified with"), format!("{{APP_NAME}} {}", g.verified)));
         }
@@ -1442,11 +1455,11 @@ impl Wiki {
         let names: HashMap<&str, (&str, &str)> = idx.iter().map(|e| (e.key.as_str(), (e.icon.as_str(), e.name.as_str()))).collect();
         let name_of = |k: &str| names.get(k).map(|(i, n)| (i.to_string(), n.to_string()));
         s.add("anleitung", prose_item(&g.file, wiki_docs::render(&g.md, &name_of, self.lang), &g.md, self.lang));
-        // neighbours: previous / next guide
-        if let Some(p) = self.docs.guides.iter().rev().find(|x| x.n < g.n) {
+        // neighbours: previous / next guide inside the same group
+        if let Some(p) = peers[..pos].iter().rev().find(|x| x.n < g.n) {
             s.add("andere_wege", slot(format!("guide:{}", p.slug), format!("{}. {}", p.n, p.title), "📘", Some(tr(self.lang, "previous").into())));
         }
-        if let Some(n) = self.docs.guides.iter().find(|x| x.n > g.n) {
+        if let Some(n) = peers.get(pos + 1..).and_then(|rest| rest.iter().find(|x| x.n > g.n)) {
             s.add("andere_wege", slot(format!("guide:{}", n.slug), format!("{}. {}", n.n, n.title), "📘", Some(tr(self.lang, "next").into())));
         }
         json!({"kind": "guide", "kinds": [tr(self.lang, "Guide")], "name": format!("{}. {}", g.n, g.title), "icon": "📘", "stats": stats, "sections": s.json(), "verified": g.verified})
@@ -1925,6 +1938,30 @@ mod tests {
         let used: Vec<&str> = tp["sections"].as_array().unwrap().iter().filter(|s| s["id"] == "verwendet_in").flat_map(|s| s["items"].as_array().unwrap()).filter_map(|i| i["ref"].as_str()).collect();
         assert_eq!(used, ["repo:tower-modules"], "{tp}");
         assert_eq!(tp["place"]["layer"], "docs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guides_group_in_the_index_and_step_within_their_group() {
+        let dir = std::env::temp_dir().join(format!("towerwiki-groups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("guides")).unwrap();
+        std::fs::write(dir.join("guides/01-product.md"), "---\ntitle: Product guide\n---\nBody\n").unwrap();
+        std::fs::write(dir.join("guides/01-alpha.md"), "---\ntitle: Alpha\ngroup: Basics\n---\nBody\n").unwrap();
+        std::fs::write(dir.join("guides/02-beta.md"), "---\ntitle: Beta\ngroup: Basics\n---\nBody\n").unwrap();
+        let w = Wiki::new(&[], &[], &rusqlite::Connection::open_in_memory().unwrap(), "philip").with_docs(Docs::load(&dir));
+        let idx = w.index();
+        let group = |key: &str| idx.iter().find(|e| e.key == key).map(|e| e.subgroup.as_str()).unwrap();
+        assert_eq!(group("guide:product"), "General");
+        assert_eq!(group("guide:alpha"), "Basics");
+        assert_eq!(group("guide:beta"), "Basics");
+        let p = w.page(None, "guide:alpha", None).unwrap().unwrap();
+        let stats = p["stats"].as_array().unwrap();
+        assert!(stats.iter().any(|s| s["label"] == "Guide" && s["value"] == "1 of 2"), "{stats:?}");
+        assert!(stats.iter().any(|s| s["label"] == "Group" && s["value"] == "Basics"), "{stats:?}");
+        let next = p["sections"].as_array().unwrap().iter().find(|s| s["id"] == "andere_wege").unwrap();
+        let links: Vec<&str> = next["items"].as_array().unwrap().iter().filter_map(|i| i["ref"].as_str()).collect();
+        assert_eq!(links, ["guide:beta"], "{next:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
