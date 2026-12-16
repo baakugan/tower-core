@@ -47,7 +47,7 @@ pub struct McpTexts {
 pub const DEFAULT_TEXTS: McpTexts = McpTexts {
     instructions: "Start with list_databases to learn field keys and option values.",
     list_databases: "List the databases with every field: key, label, kind, editable, and the allowed options of select/status fields. Call this first to learn field keys and option values for find filters and writes.",
-    find: "Find rows. Without `database`: global text search over all databases. With `database`: rows of that database, optionally text-searched, filtered and sorted.",
+    find: "Find rows. Without `database`: global text search over all databases. With `database`: rows of that database, optionally text-searched, filtered and sorted. `fields`: a list of field keys to return per row — without it only a default column set comes back, so pass the fields you need when checking a field the default hides.",
     find_query: "free text (title, text fields, note body)",
     get: "One row with every field, its Markdown page body (note_md), the version needed for update, local image file paths and the latest audit-log entries for the row. Pipette tokens (ADR 0021): `@<app>/<database>:<id> \"title\"` → get {database, id} on the MCP server named <app>; `@<app>/<database>:<id>.<field>:\"value\"` = that field of that row.",
 };
