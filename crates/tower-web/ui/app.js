@@ -550,6 +550,11 @@ function copyToClipboard(text, label = t('toast.copied')) {
   const fallback = () => { const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); ok ? toast(label, '', null, false) : prompt(t('copy.prompt'), text); };
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast(label, '', null, false), fallback); else fallback();
 }
+/** Copy an identifier (AD-/OR-/KD- number) from a table cell or card/list row: clipboard + a short pulse on the element. */
+function copyPulse(el, text) {
+  copyToClipboard(text);
+  if (el) { el.classList.remove('zw-copied'); void el.offsetWidth; el.classList.add('zw-copied'); }
+}
 /* Side bar Start icon (0.10.49): line house, currentColor, same box as the emoji icons. */
 const HOME_SVG = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.2 8 2l6 5.2"/><path d="M3.5 6v7.5h9V6"/><path d="M6.6 13.5V9.6h2.8v3.9"/></svg>';
 const COPY_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg>';
@@ -1793,14 +1798,15 @@ function renderTable(host, V = S) {
     cols.forEach((f, i) => {
       const v = valOf(r, f.key, V);
       const isTitle = f.key === e.title_field;
-      const opens = isTitle || f.kind === 'auto_id';   // AD-/OR- number opens the page too
+      const opens = isTitle || f.kind === 'auto_id';   // AD-/OR- number: plain click copies it (below); modifier/double click still open
       const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}${XRF(f)}`;
       const q = isTitle ? null : qCell(ek, f, v, r.id);
       const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, 'data-q': q, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
       if (FLASH.size && flashed(ek, r.id, f.key)) c.classList.add('zw-flash');
       const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, t('table.no_title'))) : renderVal(ek, f, v, true, r.id);
       if (node != null) c.append(...[node].flat());
-      if (opens) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel')) return; openDetail(ek, r.id); });
+      if (isTitle) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel')) return; openDetail(ek, r.id); });
+      else if (f.kind === 'auto_id') c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel')) return; copyPulse(c, copyText(f, v)); });
       else if (f.editable && !V.trash && !V.ro) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel,a')) return; editCell(c, ek, r, f); });
       el.append(c);
     });
@@ -1926,7 +1932,7 @@ function cardEl(ek, r, cols, opts = {}, V = S) {
     const pa = { 'data-f': f.key, 'data-q': qCell(ek, f, v, r.id) }; const ed = f.editable && !V.trash && !V.ro ? ' ed' : '';
     // Gallery: a checkbox alone says nothing — name the property right of it ("[x] Active").
     if (f.kind === 'checkbox' && opts.ckLabel) { bd.append(h('div', { class: 'pv pck' + ed + XRF(f), ...pa }, node, h('span', { class: 'pck-l' }, f.label))); continue; }
-    bd.append(h('div', { class: 'pv' + ed + XRF(f), ...pa }, ...[node].flat()));
+    bd.append(h('div', { class: 'pv' + ed + (f.kind === 'auto_id' ? ' cpn' : '') + XRF(f), ...pa, onclick: f.kind === 'auto_id' ? ev => { ev.stopPropagation(); copyPulse(ev.currentTarget, copyText(f, v)); } : null }, ...[node].flat()));
   }
   c.append(bd);
   return c;
@@ -2005,7 +2011,7 @@ function renderList(host, V = S) {
   eachBlock(sc, rows => {
     for (const r of rows) {
       const cov = valOf(r, 'cover', V);
-      const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const v = valOf(r, f.key, V); const n = renderVal(V.entity, f, v, true, r.id); if (n != null) pv.append(h('span', { class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}${XRF(f)}`, 'data-f': f.key, 'data-q': qCell(V.entity, f, v, r.id) }, ...[n].flat())); });
+      const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const v = valOf(r, f.key, V); const n = renderVal(V.entity, f, v, true, r.id); if (n != null) pv.append(h('span', { class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}${f.kind === 'auto_id' ? ' cpn' : ''}${XRF(f)}`, 'data-f': f.key, 'data-q': qCell(V.entity, f, v, r.id), onclick: f.kind === 'auto_id' ? ev => { ev.stopPropagation(); copyPulse(ev.currentTarget, copyText(f, v)); } : null }, ...[n].flat())); });
       sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', 'data-q': qRec(V.entity, r.id, r.t, cov), onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? coverImg({ src: thumb(cov), loading: 'lazy', alt: '' }, () => h('div', { class: 'ph' })) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
     }
   }, rerender, V);
