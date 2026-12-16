@@ -156,15 +156,15 @@ body.xray #side .brand, body.xray #side .brand .ver { color: var(--xray-logo); }
 .tbl .r.tint .c.frozen { background: color-mix(in srgb, var(--tint) 55%, var(--bg)); }
 .tbl .r.tint:hover, .list .li.tint:hover { filter: brightness(1.15); }
 /* spoilage card: border glow while new, then a two-phase ageing ramp (--fresh 1..0). First glow_min
-   minutes after creation (--glow 1→0, JS pins --fresh to 1): a solid accent ring plus a soft halo
-   hug the border, strongest at creation, gone at the end of the window — the ramp below stays
+   minutes after creation (--glow 1→0, JS pins --fresh to 1): a bright accent ring, a mid halo and
+   a wide shine hug the border, strongest at creation, gone at the end of the window — the ramp below stays
    paused (identity filter, no vignette) until then. Phase 1 (fresh 1→0.7, the first ~9 days of the
    30-day span): desaturates to grey while the blue tint fades in from the corners inward — a
    vignette whose clear centre shrinks with age, over a flat wash. Phase 2 (fresh 0.7→0, days 9–30):
    the grey yellows (sepia, hue rotated to yellow, chroma boosted) while the blue vignette recedes
    to zero — full yellow exactly at the span's end. Skipped on cards the view's Grey out condition
    mutes (:not(.greyed)) — those carry the stripes. */
-.card.spoil:not(.greyed) { filter: saturate(max(0, (var(--fresh, 1) - 0.7) / 0.3)) sepia(max(0, 1 - var(--fresh, 1) / 0.7)) hue-rotate(calc(max(0, 1 - var(--fresh, 1) / 0.7) * 20deg)) saturate(calc(1 + max(0, 1 - var(--fresh, 1) / 0.7) * 1.5)); box-shadow: 0 0 0 calc(var(--glow, 0) * 1.5px) color-mix(in srgb, var(--accent) calc(var(--glow, 0) * 75%), transparent), 0 0 calc(var(--glow, 0) * 8px) calc(var(--glow, 0) * 2px) color-mix(in srgb, var(--accent) calc(var(--glow, 0) * 40%), transparent); transition: filter 60s linear, box-shadow 60s linear; }
+.card.spoil:not(.greyed) { filter: saturate(max(0, (var(--fresh, 1) - 0.7) / 0.3)) sepia(max(0, 1 - var(--fresh, 1) / 0.7)) hue-rotate(calc(max(0, 1 - var(--fresh, 1) / 0.7) * 20deg)) saturate(calc(1 + max(0, 1 - var(--fresh, 1) / 0.7) * 1.5)); box-shadow: 0 0 0 calc(var(--glow, 0) * 2px) color-mix(in srgb, var(--accent) calc(var(--glow, 0) * 90%), transparent), 0 0 calc(var(--glow, 0) * 16px) calc(var(--glow, 0) * 4px) color-mix(in srgb, var(--accent) calc(var(--glow, 0) * 70%), transparent), 0 0 calc(var(--glow, 0) * 28px) calc(var(--glow, 0) * 8px) color-mix(in srgb, var(--accent) calc(var(--glow, 0) * 30%), transparent); transition: filter 60s linear, box-shadow 60s linear; }
 .card.spoil:not(.greyed)::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent calc(var(--fresh, 1) * 96% - 4%), var(--spoil-blue) 100%), color-mix(in srgb, var(--spoil-blue) 55%, transparent); opacity: calc(min((1 - var(--fresh, 1)) / 0.3, var(--fresh, 1) / 0.7) * 0.45); transition: opacity 60s linear; }
 /* greyed row (the view's Grey out condition, e.g. paused): diagonal grey stripes in every overview, stripes off on hover.
    All three layouts paint it as a ::after overlay (z 2: over the sticky frozen columns, under the z-3 sticky header),

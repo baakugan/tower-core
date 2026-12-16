@@ -1878,7 +1878,7 @@ function setW(f, w) {
    linear ageing runs: an unedited card goes 100% fresh at creation to 0% (fully yellow) after
    span_days; each edit adds edit_bump freshness on top, ageing over the same span. A 60 s timer
    retargets `--fresh`/`--glow`; the CSS filter/opacity transitions fade continuously between ticks. */
-const SPOIL = { span_days: 30, edit_bump: 0.3, glow_min: 20 };   // tunable; refine over time
+const SPOIL = { span_days: 30, edit_bump: 0.3, glow_min: 120 };   // tunable; refine over time
 function spoilFresh(r) {
   const cr = r.cr ? new Date(r.cr).getTime() : NaN;   // local ISO, no Z — server and browser share the Tower clock
   if (Number.isNaN(cr)) return null;                  // missing/unparseable → no effect
