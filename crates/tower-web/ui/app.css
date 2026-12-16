@@ -637,6 +637,10 @@ body.offline .drop-zone { display: none; }
 @keyframes zw-crunch { 50% { transform: translateY(.5px); } }
 .zw-flash { animation: zw-flash 2.6s var(--ease) both; }
 @keyframes zw-flash { 0% { background: var(--o-purple); box-shadow: inset 0 0 0 1px var(--accent); } 70% { background: var(--o-purple); } 100% { background: transparent; box-shadow: none; } }
+.zw-copied { animation: zw-copied .55s var(--ease); }
+@keyframes zw-copied { 0% { background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: inset 0 0 0 1px var(--accent); } 100% { background: transparent; box-shadow: none; } }
+.tbl .c.cpn, .card .pv.cpn, .list .li .pvi.cpn > .mono { cursor: pointer; }
+.tbl .c.cpn:hover { color: var(--accent-ink); }
 .zw-cele { position: fixed; left: 50%; bottom: 76px; z-index: 80; transform: translateX(-50%); min-width: 260px; max-width: 440px; padding: 14px 20px 12px;
   background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0,0,0,.45); cursor: pointer; text-align: center;
   animation: zw-cele-in .45s cubic-bezier(.2,1.6,.4,1) both; }
