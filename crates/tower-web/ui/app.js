@@ -203,32 +203,9 @@ function paintBusy() {
   });
   brand.insertBefore(g, brand.querySelector('.pull'));   // gears stay next to the version, ⤓ keeps the right edge
 }
-/* ── sound + celebration (0.10.13): a job that filled fields ends with a crunch + chime and a short card ──
-   Sound is synthesized (WebAudio, no asset); `localStorage['zw-sound'] = 'off'` silences it. sndPrime() must run
-   inside a click (autoplay policy) — job starters call it, the finish sound reuses that context later. */
-const SND = { ctx: null };
-function sndPrime() { try { SND.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (SND.ctx.state === 'suspended') SND.ctx.resume(); } catch { } }
-function sndCrunch() {
-  if (localStorage.getItem('zw-sound') === 'off') return;
-  sndPrime(); const c = SND.ctx; if (!c) return;
-  const t = c.currentTime + .02;
-  const noise = (at, dur, freq, q, gain) => {
-    const len = Math.ceil(c.sampleRate * dur), b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
-    const s = c.createBufferSource(); s.buffer = b; const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
-    const g = c.createGain(); g.gain.value = gain; s.connect(f).connect(g).connect(c.destination); s.start(at);
-  };
-  const tone = (at, fr, dur, gain) => {
-    const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = fr; const g = c.createGain();
-    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(gain, at + .008); g.gain.exponentialRampToValueAtTime(.0001, at + dur);
-    o.connect(g).connect(c.destination); o.start(at); o.stop(at + dur + .05);
-  };
-  [0, .05, .1, .15, .2].forEach((d, i) => noise(t + d, .045, 1500 + i * 320, 1.4, .9));   // gear teeth: crunch-crunch-crunch
-  noise(t + .27, .14, 260, .7, 1.6);                                                         // the latch: thunk
-  tone(t + .36, 1046.5, .45, .14); tone(t + .46, 1568, .8, .12);                              // done: bright two-note chime
-}
+/* ── celebration (0.10.13): a job that filled fields ends with a short card. The crunch + chime finish sound
+   (sndCrunch/sndPrime, WebAudio) was removed 2026-12-17 — the card and toast are the finish feedback. */
 function celebrate(title, lines = []) {
-  sndCrunch();
   document.querySelector('.zw-cele')?.remove();
   const sparks = Array.from({ length: 22 }, (_, i) => { const a = i / 22 * Math.PI * 2 + Math.random() * .3, r = 60 + Math.random() * 70;
     return h('i', { style: `--dx:${(Math.cos(a) * r).toFixed(0)}px;--dy:${(Math.sin(a) * r * .7).toFixed(0)}px;--d:${(Math.random() * .15).toFixed(2)}s` }); });
