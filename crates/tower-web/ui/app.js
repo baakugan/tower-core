@@ -1229,7 +1229,7 @@ const footBox = (more = true) => h('div', { class: 'foot' },
 
 /* ── corner panel (ADR 0030) ─────────────────────────────────────────────
    #corner: fixed top-right like #qbar at the bottom, app chrome of the base window only (ADR 0029). Gauges
-   (zwHook('cornerGauges')) on top, tool buttons below — kernel 📖 (0) · ⌕ (5) · F (10) · ☰ (90) plus the modules'
+   (zwHook('cornerGauges')) on top, tool buttons below — kernel 📖 (0) · ⌕ (5) · ☰ (90) plus the modules'
    cornerTools() sorted by `order`. Tool buttons are built once (an open pop keeps its anchor); gauges are re-collected
    on every call (zw.corner.refresh() after a module's gauge set changed). It overlays the page (displaces nothing).
    Off per app (AppSpec.corner) and per user (AppSpec.corner_off): /api/meta.app.corner is already resolved for M.user. */
@@ -1239,12 +1239,6 @@ const cornerOn = () => !!M?.app?.corner && !S.win && CORNER_MQ.matches;
 CORNER_MQ.addEventListener('change', () => { if (M && !S.win) { renderSide(); renderCorner(); navHeight(); } });   // renderCorner hides it when off
 zw.corner.on = () => cornerOn();
 const cornerRank = x => (x.kernel ? x.rank : x.order ?? 50);   // module tools sort by their `order` field (ADR 0030 hook contract)
-function cornerPop(btn, build, cls) {
-  if (openPop?._anchor === btn) { closePop(); return null; }
-  const p = pop(btn, build); p.classList.add('cpop'); if (cls) p.classList.add(cls);
-  const r = btn.getBoundingClientRect(); p.style.left = Math.max(4, r.right - p.offsetWidth) + 'px';
-  return p;
-}
 function renderCorner() {
   const c = $('#corner'); if (!c) return;
   if (!cornerOn()) { c.hidden = true; document.body.classList.remove('corner-on'); cornerSize(); return; }
@@ -1258,7 +1252,6 @@ function renderCorner() {
     const kernel = [
       { id: 'wiki', rank: 0, kernel: true, key: 'wiki', title: t('wiki.button_title', { app: M.app?.name || '' }), attrs: { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', 'aria-label': 'Wiki' }, onClick: wikiClick },
       { id: 'search', rank: 5, kernel: true, key: 'search', title: `${t('search')} (${zw.keys.display('search.open_alt')})`, onClick: () => openQS() },
-      { id: 'font', rank: 10, kernel: true, icon: 'F', title: t('corner.font'), onClick: b => cornerPop(b, p => p.append(fontRow(false)), 'cfont') },
       { id: 'settings', rank: 90, kernel: true, icon: '☰', title: t('corner.settings'), onClick: () => settingsOpen() },
     ];
     const tools = [...kernel, ...zwHook('cornerTools')].filter(x => x && x.id && (x.icon || x.key)).sort((a, b) => cornerRank(a) - cornerRank(b));

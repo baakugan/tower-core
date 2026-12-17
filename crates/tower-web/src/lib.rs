@@ -63,7 +63,7 @@ pub struct AppSpec {
     /// Frame layout: the classic left sidebar, or the same entries as one bar above the page (`<body
     /// data-layout>` + `/api/meta.app.layout`; module `side()`/`foot()` hooks render into whichever is used).
     pub layout: Layout,
-    /// Corner panel (ADR 0030): the fixed top-right `#corner` with status gauges + tool buttons (📖 / F / ☰ and the
+    /// Corner panel (ADR 0030): the fixed top-right `#corner` with status gauges + tool buttons (📖 / ☰ and the
     /// modules' `cornerTools()`), base window only. Off (`false`) = the old homes (header `.htools`, sidebar footer).
     pub corner: bool,
     /// Users who never get the corner panel even when `corner` is on — they keep the old homes (sidebar 📖 +

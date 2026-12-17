@@ -84,7 +84,7 @@ const I18N = {
     // sidebar footer
     'side.signed_in': 'Angemeldet: {user}', 'side.font': 'Schrift', 'side.font_size': 'Schriftgröße',
     'side.theme_toggle': 'Hell/Dunkel', 'side.logout': 'Abmelden',
-    'corner.collapse': 'Eckleiste einklappen', 'corner.expand': 'Eckleiste ausklappen', 'corner.font': 'Schriftgröße', 'corner.settings': 'Einstellungen',
+    'corner.collapse': 'Eckleiste einklappen', 'corner.expand': 'Eckleiste ausklappen', 'corner.settings': 'Einstellungen',
     'side.reload_title': 'Neu laden – neue Version holen ({kb})', 'side.reload_aria': 'Neu laden',
     // view tabs / menu
     'view.only_mine': 'Nur für mich', 'view.more': 'Weitere Ansichten',
@@ -486,7 +486,7 @@ const I18N = {
     'start': 'Start', 'history': 'History', 'search': 'Search',
     'side.signed_in': 'Signed in: {user}', 'side.font': 'Font', 'side.font_size': 'Font size',
     'side.theme_toggle': 'Light/Dark', 'side.logout': 'Sign out',
-    'corner.collapse': 'Fold the corner panel', 'corner.expand': 'Unfold the corner panel', 'corner.font': 'Font size', 'corner.settings': 'Settings',
+    'corner.collapse': 'Fold the corner panel', 'corner.expand': 'Unfold the corner panel', 'corner.settings': 'Settings',
     'side.reload_title': 'Reload – fetch new version ({kb})', 'side.reload_aria': 'Reload',
     'view.only_mine': 'Only for me', 'view.more': 'More views',
     'view.delete_title': 'Delete view', 'view.edit': 'Edit view',
