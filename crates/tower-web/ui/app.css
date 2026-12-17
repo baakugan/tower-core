@@ -946,8 +946,6 @@ body.record-window #detail .modes { display: none !important; }
 #corner.folded .cx { width: 14px; min-height: 28px; }
 @media (max-width: 700px) { #corner .cg { width: 150px; } }
 .pop.cpop { min-width: 0; }
-.pop.cfont .fsz { gap: 6px; }
-.pop.cfont .fsz .btn.sm { min-width: 34px; padding: 4px 8px; }
 /* Form (ADR 0033): one module form — in a form window it fills the window (no #app at all), in a browser it is a
    centred modal over the window. The form body scrolls; a .rowf that is the form's last child (the buttons) stays
    pinned at the bottom. Shared field look: .zw-form .sell-f / .rowf, so modules only add their own extras. */
