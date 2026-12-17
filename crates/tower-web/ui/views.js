@@ -147,8 +147,8 @@ function keysFor(g, prop) {
   return [...seen.values()];
 }
 /** All group keys as rows (option order first): `ck` = the hidden list's cfg key, `label` = the row's label.
- *  `orderKey` (group_order / sub_group_order): rows are drag-sortable and the list shows the view's group
- *  order — what you drag is what the gallery renders; a drop writes the full order like `board_order`. */
+ *  `orderKey` (group_order / sub_group_order / board_order): rows are drag-sortable and the list shows the
+ *  view's group order — what you drag is what the view renders; a drop writes the full order. */
 function groupVisList(keys, ck, label, orderKey) {
   const cfg = S.cfg; const hid = new Set((cfg[ck] || []).map(gkey));
   const all = [...keys]; for (const k of cfg[ck] || []) if (!all.some(x => gkey(x) === gkey(k))) all.push(k);
@@ -195,7 +195,8 @@ function vsGroup(b) {
     b.append(vsH(t('view.group_by')), vsSelect(ENT(ek).fields.filter(BOARDABLE).map(f => [f.key, f.label]), cfg.board_by, v => { cfg.board_by = v; delete cfg.hidden_groups; delete cfg.board_order; }));
     b.append(vsToggle(t('view.hide_empty'), cfg.board_hide_empty ?? false, on => { cfg.board_hide_empty = on; }, false));
     b.append(vsToggle(t('group.color_cols'), !!cfg.color_groups, on => setOpt('color_groups', on), false));
-    if (bf) b.append(vsH(t('group.visible')), groupVisList([null, ...OPTS(ek, bf.key).map(o => o.name)], 'hidden_groups', k => k == null ? h('span', { class: 'muted' }, t('group.none', { name: bf.label })) : chip(ek, bf.key, k)));
+    // the board's group order is `board_order` — the same key a dragged column header writes (moveBoardCol)
+    if (bf) b.append(vsH(t('group.visible')), groupVisList([null, ...OPTS(ek, bf.key).map(o => o.name)], 'hidden_groups', k => k == null ? h('span', { class: 'muted' }, t('group.none', { name: bf.label })) : chip(ek, bf.key, k), 'board_order'));
     return;
   }
   const fields = ENT(ek).fields.filter(GROUPABLE);
