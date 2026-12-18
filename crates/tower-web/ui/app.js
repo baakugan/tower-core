@@ -3263,19 +3263,23 @@ function slotTarget(s) {
   }
   return null;
 }
+/** The kernel's list pattern outside entity views (app.css: .wk-row / .wk-sg heading, then ol.wk-guides when
+ *  `numbered`, else the inline wrapping slot row .wk-slots): a heading over its item nodes — numbered for the
+ *  wiki guides and Modlab's experiments, inline for Start's Modules row. `opts.cls` adds a row class (sdoors). */
+zw.listRow = (label, nodes, opts = {}) => h('div', { class: `wk-row${opts.cls ? ' ' + opts.cls : ''}` },
+  h('div', { class: 'wk-sg' }, label), opts.numbered ? h('ol', { class: 'wk-guides' }, nodes) : h('div', { class: 'wk-slots' }, nodes));
 /** Start's module row, only when the app's home is Start (AppSpec.home = HOME_ID): every front door (AppSpec.nav)
- *  as icon + label in the wiki's inline slot style (.wk-row / .wk-slots, wiki → Modules); a click opens the door
- *  like its nav entry, Ctrl/⌘/middle click a tab or window (data-href), right click its settings (data-door),
- *  pipette = the nav entry's `module` slot. */
+ *  as icon + label in the kernel's inline list variant (zw.listRow, .wk-slots slot pills, as before); a click
+ *  opens the door like its nav entry, Ctrl/⌘/middle click a tab or window (data-href), right click its settings
+ *  (data-door), pipette = the nav entry's `module` slot. */
 function startDoors() {
   const keys = M.app?.home === HOME_ID ? (M.app.nav || []).filter(k => ENT(k) || zw.pages[k]) : [];
   if (!keys.length) return null;
-  return h('div', { class: 'wk-row sdoors' }, h('div', { class: 'wk-sg' }, t('start.modules')),
-    h('div', { class: 'wk-slots' }, keys.map(k => {
-      const pg = !ENT(k) && zw.pages[k], label = doorLabel(k);
-      return h('button', { class: 'wk-slot', type: 'button', 'data-href': pg ? `#${k}` : `#e=${k}`, 'data-door': k, 'data-wiki': pg ? `module:${k}` : null, 'data-title': label, 'data-q': qPay({ k: 'module', id: k, t: label }),
-        onclick: () => { if (pg) pg.show(); else { S.review = false; selectEntity(k); } } }, icoEl(k, undefined, 'wk-ic'), h('span', { class: 'wk-nm' }, label));
-    })));
+  return zw.listRow(t('start.modules'), keys.map(k => {
+    const pg = !ENT(k) && zw.pages[k], label = doorLabel(k);
+    return h('button', { class: 'wk-slot', type: 'button', 'data-href': pg ? `#${k}` : `#e=${k}`, 'data-door': k, 'data-wiki': pg ? `module:${k}` : null, 'data-title': label, 'data-q': qPay({ k: 'module', id: k, t: label }),
+      onclick: () => { if (pg) pg.show(); else { S.review = false; selectEntity(k); } } }, icoEl(k, undefined, 'wk-ic'), h('span', { class: 'wk-nm' }, label));
+  }), { cls: 'sdoors' });
 }
 /** One icon row (door settings dialog, settings hub → Modules / Icons): the icon shown, Upload image…, Default icon
  *  (only while an upload replaces the built-in icon). An uploaded picture (button or a file dropped on the row;
