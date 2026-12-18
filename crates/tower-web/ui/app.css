@@ -795,6 +795,9 @@ body.xray::after { content: "Alt-View"; position: fixed; right: 12px; bottom: 12
 .wk-prose a.wk-ln:hover { border-color: var(--accent); }
 .wk-prose a.wk-open { display: inline-block; margin: 2px 0; text-decoration: none; }
 .wk-src { font-size: var(--fs-xs); color: var(--muted); margin: -4px 0 6px; }
+/* The kernel's default list pattern outside entity views (zw.listRow): .wk-row > .wk-sg heading, then
+   ol.wk-guides of full-width .wk-slot buttons when numbered (wiki guides, Modlab) or the inline wrapping
+   .wk-slots slot row (Start's Modules). */
 .wk-guides { margin: 4px 0; padding-left: 26px; display: flex; flex-direction: column; gap: 4px; }
 .wk-guides li { font-size: var(--fs-sm2); color: var(--muted); }
 .wk-guides .wk-slot { width: 100%; }
